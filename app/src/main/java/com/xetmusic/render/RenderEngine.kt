@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -72,6 +73,9 @@ class RenderConfig {
     var codecPref = 0      // 0 otomatis, 1 H.264, 2 HEVC
     var force = true       // coba encoder walau di atas batas fps resmi
     var bitrateMbps = 100
+    var fontLyric: Uri? = null
+    var fontTitle: Uri? = null
+    var fontArtist: Uri? = null
     var inputMode = 0     // 0 otomatis (surface lalu buffer), 1 surface saja, 2 buffer saja
 }
 
@@ -569,6 +573,17 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         RenderBus.text = text
     }
 
+    private fun loadFont(uri: Uri?, tag: String): Typeface? {
+        if (uri == null) return null
+        return try {
+            val f = File(ctx.cacheDir, "xet_font_$tag.ttf")
+            ctx.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            Typeface.createFromFile(f)
+        } catch (ex: Exception) {
+            null
+        }
+    }
+
     private fun decodeBitmap(uri: Uri, target: Int): Bitmap {
         val o = BitmapFactory.Options()
         o.inJustDecodeBounds = true
@@ -752,7 +767,8 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                 val sp = SceneParams(
                     lines, cfg.start, cfg.start + cfg.dur, cfg.gap, cfg.title, cfg.artist, cfg.flatLines,
                     cfg.vrpm / 60.0, cfg.vout, cfg.fin, cfg.hold, cfg.tsz, cfg.lsz, cfg.glow, cfg.hs,
-                    cfg.ending, cfg.left, cfg.fx
+                    cfg.ending, cfg.left, cfg.fx,
+                    loadFont(cfg.fontLyric, "l"), loadFont(cfg.fontTitle, "t"), loadFont(cfg.fontArtist, "a")
                 )
                 scene = Scene(W, H, cover, vinyl, sp)
             }

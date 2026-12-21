@@ -28,7 +28,8 @@ class SceneParams(
     val lines: List<LLine>, val t0: Double, val t1: Double, val minGap: Double,
     val title: String, val artist: String, val flat: Boolean, val rps: Double,
     val vout: Double, val fin: Double, val hold: Double, val tsz: Double, val lsz: Double,
-    val glow: Boolean, val hs: Int, val en: Boolean, val left: Boolean, val fx: Int
+    val glow: Boolean, val hs: Int, val en: Boolean, val left: Boolean, val fx: Int,
+    val lyricFace: Typeface? = null, val titleFace: Typeface? = null, val artistFace: Typeface? = null
 )
 
 private class WPos(val i: Int, val x: Double, val w: Double)
@@ -65,9 +66,9 @@ class Scene(
 
     val TL: Timeline = Timeline.build(P)
 
-    private val lyricFace: Typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-    private val titleFace: Typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-    private val artistFace: Typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+    private val lyricFace: Typeface = P.lyricFace ?: Typeface.create(Typeface.DEFAULT, 700, false)
+    private val titleFace: Typeface = P.titleFace ?: Typeface.create(Typeface.DEFAULT, 700, false)
+    private val artistFace: Typeface = P.artistFace ?: Typeface.create(Typeface.DEFAULT, 500, false)
 
     // sprite GL
     private val prog = Gl.program(Shaders.SPRITE_VS, Shaders.SPRITE_FS)

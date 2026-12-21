@@ -20,6 +20,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.max
@@ -33,6 +34,11 @@ class MainActivity : Activity() {
     private var audioUri: Uri? = null
     private var vinylUri: Uri? = null
     private var lrcText = ""
+    private var fontLyric: Uri? = null
+    private var fontTitle: Uri? = null
+    private var fontArtist: Uri? = null
+    private lateinit var lockSwitch: Switch
+    private lateinit var fontInfo: TextView
     private var audioDur = 0.0
 
     private lateinit var coverInfo: TextView
@@ -166,7 +172,15 @@ class MainActivity : Activity() {
         root.orientation = LinearLayout.VERTICAL
         root.setPadding(dp(16), dp(24), dp(16), dp(40))
         sv.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        setContentView(sv)
+        val outer = LinearLayout(this)
+        outer.orientation = LinearLayout.VERTICAL
+        lockSwitch = Switch(this)
+        lockSwitch.text = "Kunci pengaturan (aman saat scroll)"
+        lockSwitch.isChecked = true
+        lockSwitch.setPadding(dp(16), dp(12), dp(16), dp(12))
+        outer.addView(lockSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        outer.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(outer)
 
         label("Xet Music Render", true)
         label("Render native: GPU → encoder hardware (tanpa salinan memori), jalan di latar belakang.")
@@ -201,6 +215,15 @@ class MainActivity : Activity() {
         lrcInfo = label("Belum ada lirik. Mendukung LRC biasa dan per kata.")
         button("Gambar vinyl kustom (opsional)") { pick("image/*", 4) }
         vinylInfo = label("Bawaan")
+        label("Font kustom (opsional, .ttf / .otf)", true)
+        button("Font lirik") { pick("*/*", 5) }
+        button("Font judul") { pick("*/*", 6) }
+        button("Font artis") { pick("*/*", 7) }
+        button("Reset semua font ke bawaan") {
+            fontLyric = null; fontTitle = null; fontArtist = null
+            updateFontInfo()
+        }
+        fontInfo = label("Semua font: bawaan sistem")
         etTitle = edit("Judul lagu")
         etArtist = edit("Artis")
 
@@ -272,7 +295,27 @@ class MainActivity : Activity() {
         }
         btnOpen.visibility = View.GONE
         btnCancel.visibility = View.GONE
+        lockSwitch.setOnCheckedChangeListener { _, checked -> applyLock(checked) }
+        applyLock(true)
         poll.run()
+    }
+
+    private fun updateFontInfo() {
+        fun n(u: Uri?) = u?.lastPathSegment ?: "bawaan"
+        fontInfo.text = "Lirik: ${n(fontLyric)}\nJudul: ${n(fontTitle)}\nArtis: ${n(fontArtist)}"
+    }
+
+    /** Saat terkunci semua kontrol input mati, jadi jari yang menggeser layar tidak bisa mengubah apa pun. */
+    private fun applyLock(locked: Boolean) {
+        val always = setOf<View>(btnRender, btnCancel, btnOpen)
+        fun walk(v: View) {
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            } else if ((v is Spinner || v is SeekBar || v is EditText || v is Button) && v !in always) {
+                v.isEnabled = !locked
+            }
+        }
+        walk(root)
     }
 
     private val poll = object : Runnable {
@@ -325,6 +368,9 @@ class MainActivity : Activity() {
                 }
             }
             4 -> { vinylUri = uri; vinylInfo.text = "Vinyl: $name" }
+            5 -> { fontLyric = uri; updateFontInfo() }
+            6 -> { fontTitle = uri; updateFontInfo() }
+            7 -> { fontArtist = uri; updateFontInfo() }
         }
     }
 
@@ -386,11 +432,23 @@ class MainActivity : Activity() {
         c.tsz = sTsz.value
         c.fin = sFin.value
         c.hold = sHold.value
-        RenderBus.config = c
-        RenderBus.error = null
-        RenderBus.result = null
-        shownResult = null
-        statusTv.text = "Memulai…"
-        startForegroundService(Intent(this, RenderService::class.java))
+        c.fontLyric = fontLyric
+        c.fontTitle = fontTitle
+        c.fontArtist = fontArtist
+        val long = Math.round(c.res * 16.0 / 9.0 / 2.0) * 2
+        val dims = when (c.ratio) { 0 -> "${long}x${c.res}"; 1 -> "${c.res}x$long"; else -> "${c.res}x${c.res}" }
+        AlertDialog.Builder(this)
+            .setTitle("Mulai render?")
+            .setMessage("$dims @ ${c.fps} fps, durasi ${"%.0f".format(c.dur)} dtk, bitrate maks ${c.bitrateMbps} Mbps")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Mulai") { _, _ ->
+                RenderBus.config = c
+                RenderBus.error = null
+                RenderBus.result = null
+                shownResult = null
+                statusTv.text = "Memulai…"
+                startForegroundService(Intent(this, RenderService::class.java))
+            }
+            .show()
     }
 }
