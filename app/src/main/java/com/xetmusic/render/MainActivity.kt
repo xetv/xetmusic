@@ -175,6 +175,23 @@ class MainActivity : Activity() {
                 .setPositiveButton("OK", null).show()
         }
 
+        button("Uji encoder: apa yang benar-benar diterima chip") {
+            statusTv.text = "Menguji encoder…"
+            Thread {
+                val r = CodecCheck.probe()
+                runOnUiThread {
+                    val tv = TextView(this)
+                    tv.text = r
+                    tv.setTextIsSelectable(true)
+                    tv.setPadding(dp(16), dp(8), dp(16), dp(8))
+                    val sv2 = ScrollView(this)
+                    sv2.addView(tv)
+                    AlertDialog.Builder(this).setTitle("Hasil uji encoder").setView(sv2)
+                        .setPositiveButton("OK", null).show()
+                }
+            }.start()
+        }
+
         label("Bahan", true)
         button("Pilih cover (gambar)") { pick("image/*", 1) }
         coverInfo = label("Belum dipilih")

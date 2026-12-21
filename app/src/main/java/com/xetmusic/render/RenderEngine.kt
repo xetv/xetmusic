@@ -168,6 +168,55 @@ object CodecCheck {
         }
     }
 
+    /** Uji langsung: buka tiap encoder hardware pada beberapa resolusi/fps dan catat mana yang benar-benar diterima chip. */
+    fun probe(): String {
+        val sb = StringBuilder()
+        val tests = listOf(
+            Triple(1920, 1080, 60), Triple(2560, 1440, 30), Triple(2560, 1440, 60),
+            Triple(3840, 2160, 24), Triple(3840, 2160, 30), Triple(3840, 2160, 60), Triple(4096, 2160, 30)
+        )
+        for (mime in listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)) {
+            for (ci in encoders(mime)) {
+                if (!ci.isHardwareAccelerated) continue
+                sb.append(ci.name).append('\n')
+                try {
+                    val cc = ci.getCapabilitiesForType(mime)
+                    val v = cc.videoCapabilities
+                    sb.append("  lebar ").append(v.supportedWidths).append(", tinggi ").append(v.supportedHeights)
+                        .append(", bitrate ").append(v.bitrateRange.upper / 1_000_000).append(" Mbps maks, instance maks ")
+                        .append(cc.maxSupportedInstances).append('\n')
+                } catch (ex: Exception) {
+                    sb.append("  (info kemampuan tidak terbaca)\n")
+                }
+                for (t in tests) {
+                    var res = "OK"
+                    var codec: MediaCodec? = null
+                    try {
+                        val fmt = MediaFormat.createVideoFormat(mime, t.first, t.second)
+                        fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                        fmt.setInteger(MediaFormat.KEY_BIT_RATE, 20_000_000)
+                        fmt.setInteger(MediaFormat.KEY_FRAME_RATE, t.third)
+                        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                        codec = MediaCodec.createByCodecName(ci.name)
+                        codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        val surf = codec.createInputSurface()
+                        codec.start()
+                        surf.release()
+                    } catch (ex: Exception) {
+                        res = "GAGAL: " + (ex.message ?: ex.javaClass.simpleName)
+                    } finally {
+                        try { codec?.stop() } catch (ignored: Exception) {}
+                        try { codec?.release() } catch (ignored: Exception) {}
+                    }
+                    sb.append("  ").append(t.first).append('x').append(t.second).append('@').append(t.third)
+                        .append(": ").append(res).append('\n')
+                }
+            }
+        }
+        if (sb.isEmpty()) sb.append("Tidak ada encoder hardware ditemukan.")
+        return sb.toString()
+    }
+
     fun maxFps(mime: String, w: Int, h: Int): Int {
         var best = 0
         for (ci in encoders(mime)) {
