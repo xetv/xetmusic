@@ -76,6 +76,10 @@ class RenderConfig {
     var fontLyric: Uri? = null
     var fontTitle: Uri? = null
     var fontArtist: Uri? = null
+    var encoderPref = 0   // 0 otomatis (hardware lalu x264), 1 hardware saja, 2 x264 (CPU) saja
+    var swPreset = 2      // 0 ultrafast .. 5 medium
+    var crf = 16
+    var swThreads = 0
     var inputMode = 0     // 0 otomatis (surface lalu buffer), 1 surface saja, 2 buffer saja
 }
 
@@ -725,8 +729,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             2 -> listOf(MediaFormat.MIMETYPE_VIDEO_HEVC)
             else -> listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
         }
-        val cands = CodecCheck.candidates(order, W, H, fps, cfg.force)
-        if (cands.isEmpty()) throw IllegalStateException(CodecCheck.explain(W, H, fps))
+        val cands = if (cfg.encoderPref == 2) ArrayList<CodecCheck.Pick>() else CodecCheck.candidates(order, W, H, fps, cfg.force)
 
         // output (MediaStore → Movies/XetMusic)
         val base = (if (cfg.title.isNotBlank()) cfg.title else "xet").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "xet" }
@@ -746,19 +749,33 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         var scene: Scene? = null
         var mux: MediaMuxer? = null
         var ok = false
+        var x264h = 0L
         try {
             val m: MediaMuxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             mux = m
-            val op = openEncoder(cands, W, H, fps)
-            val e: MediaCodec = op.codec
+            var opTry: Opened? = null
+            if (cfg.encoderPref != 2) {
+                if (cands.isEmpty()) {
+                    if (cfg.encoderPref == 1) throw IllegalStateException(CodecCheck.explain(W, H, fps))
+                } else {
+                    try {
+                        opTry = openEncoder(cands, W, H, fps)
+                    } catch (ex: IllegalStateException) {
+                        if (cfg.encoderPref == 1) throw ex
+                    }
+                }
+            }
+            val op: Opened? = opTry
+            val e: MediaCodec? = op?.codec
             enc = e
-            inSurface = op.surface
-            val pick: CodecCheck.Pick = op.pick
-            val mode = op.mode
+            inSurface = op?.surface
+            val pick: CodecCheck.Pick? = op?.pick
+            val mode = op?.mode ?: 3
+            if (mode == 3) status(4, "Encoder hardware tidak sanggup ${W}x$H, memakai x264 (CPU)…")
             if (mode != 0 && (W % 4 != 0 || H % 2 != 0)) {
                 throw IllegalStateException("Mode buffer butuh lebar kelipatan 4 dan tinggi genap (${W}x$H)")
             }
-            val eglc = EglCore(op.surface)
+            val eglc = EglCore(op?.surface)
             egl = eglc
 
             val bg = Background(W, H, if (cfg.bgScale < 1) 1 else cfg.bgScale)
@@ -782,7 +799,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             var inStride = W
             var inSlice = H
             if (mode == 2) {
-                val inf = e.inputFormat
+                val inf = e!!.inputFormat
                 if (inf.containsKey("stride")) inStride = max(W, inf.getInteger("stride"))
                 if (inf.containsKey("slice-height")) inSlice = max(H, inf.getInteger("slice-height"))
             }
@@ -807,7 +824,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             fun drain(eos: Boolean) {
                 var spins = 0
                 while (true) {
-                    val idx = e.dequeueOutputBuffer(info, if (eos) 10_000L else 0L)
+                    val idx = e!!.dequeueOutputBuffer(info, if (eos) 10_000L else 0L)
                     if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!eos) return
                         if (++spins > 3000) throw IllegalStateException("Encoder tidak merespons")
@@ -815,14 +832,14 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     }
                     if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (started) throw IllegalStateException("Format encoder berubah")
-                        vTrack = m.addTrack(e.outputFormat)
+                        vTrack = m.addTrack(e!!.outputFormat)
                         if (aacF != null) aTrack = m.addTrack(aacF.format)
                         m.start()
                         started = true
                         continue
                     }
                     if (idx < 0) continue
-                    val buf = e.getOutputBuffer(idx)!!
+                    val buf = e!!.getOutputBuffer(idx)!!
                     if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0
                     if (info.size > 0 && started) {
                         buf.position(info.offset)
@@ -830,9 +847,48 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                         flushAudio(info.presentationTimeUs)
                         m.writeSampleData(vTrack, buf, info)
                     }
-                    e.releaseOutputBuffer(idx, false)
+                    e!!.releaseOutputBuffer(idx, false)
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
                 }
+            }
+
+            val xOut: ByteBuffer? = if (mode == 3) ByteBuffer.allocateDirect(48 * 1024 * 1024) else null
+            val xMeta = LongArray(2)
+            if (mode == 3) {
+                X264.ensure()
+                val preset = arrayOf("ultrafast", "superfast", "veryfast", "faster", "fast", "medium")[cfg.swPreset.coerceIn(0, 5)]
+                val threads = if (cfg.swThreads > 0) cfg.swThreads else min(8, Runtime.getRuntime().availableProcessors())
+                x264h = X264.open(W, H, fps, preset, cfg.crf, cfg.bitrateMbps * 1000, threads)
+                if (x264h == 0L) throw IllegalStateException("x264 gagal dibuka (${W}x$H)")
+                val hb = ByteBuffer.allocateDirect(8192)
+                val hm = LongArray(2)
+                val hn = X264.headers(x264h, hb, hm)
+                if (hn <= 0) throw IllegalStateException("x264: header SPS/PPS kosong")
+                val sps = ByteArray(hm[0].toInt())
+                val pps = ByteArray(hm[1].toInt())
+                hb.position(0)
+                hb.get(sps)
+                hb.get(pps)
+                val xf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
+                xf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                xf.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                xf.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                vTrack = m.addTrack(xf)
+                if (aacF != null) aTrack = m.addTrack(aacF.format)
+                m.start()
+                started = true
+            }
+
+            fun writeX(sz: Int) {
+                val ob = xOut!!
+                ob.position(0)
+                ob.limit(sz)
+                val bi = MediaCodec.BufferInfo()
+                val pts = xMeta[0] * 1_000_000L / fps
+                bi.set(0, sz, pts, if (xMeta[1] == 1L) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                flushAudio(pts)
+                m.writeSampleData(vTrack, ob, bi)
+                ob.clear()
             }
 
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -861,6 +917,11 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     eglc.setPts(i * 1_000_000_000L / fps)
                     eglc.swap()
                     drain(false)
+                } else if (mode == 3) {
+                    nv!!.convert(tgt!!.tex, yBuf!!, uvBuf!!)
+                    val nb = X264.encode(x264h, yBuf, uvBuf, i.toLong(), xOut!!, xMeta)
+                    if (nb < 0) throw IllegalStateException("x264 gagal meng-encode frame $i (kode $nb)")
+                    if (nb > 0) writeX(nb)
                 } else {
                     nv!!.convert(tgt!!.tex, yBuf!!, uvBuf!!)
                     uvBuf.position(0)
@@ -869,7 +930,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     var idx = -1
                     var spins = 0
                     while (idx < 0) {
-                        idx = e.dequeueInputBuffer(10_000)
+                        idx = e!!.dequeueInputBuffer(10_000)
                         if (idx < 0) {
                             drain(false)
                             if (cancelled()) throw CancelledException()
@@ -878,13 +939,13 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     }
                     val size: Int
                     if (mode == 1) {
-                        val img = e.getInputImage(idx) ?: throw IllegalStateException("getInputImage null")
+                        val img = e!!.getInputImage(idx) ?: throw IllegalStateException("getInputImage null")
                         fillFlex(img, yBuf, uvArr, W, H)
                         size = W * H * 3 / 2
                     } else {
-                        size = fillSemi(e.getInputBuffer(idx)!!, yBuf, uvBuf, W, H, inStride, inSlice)
+                        size = fillSemi(e!!.getInputBuffer(idx)!!, yBuf, uvBuf, W, H, inStride, inSlice)
                     }
-                    e.queueInputBuffer(idx, 0, size, i * 1_000_000L / fps, 0)
+                    e!!.queueInputBuffer(idx, 0, size, i * 1_000_000L / fps, 0)
                     drain(false)
                 }
                 if ((i % 10) == 0 || i == n - 1) {
@@ -895,30 +956,37 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     status(
                         min(99, pct),
                         "Frame ${i + 1}/$n · ${"%.1f".format(rate)} fps · sisa ±${left / 60}m ${left % 60}d · " +
-                            "${W}x$H ${if (pick.mime == MediaFormat.MIMETYPE_VIDEO_HEVC) "HEVC" else "H.264"} ${if (pick.hw) "HW" else "SW"}"
+                            "${W}x$H " + (if (pick == null) "x264 CPU" else (if (pick.mime == MediaFormat.MIMETYPE_VIDEO_HEVC) "HEVC" else "H.264") + " " + (if (pick.hw) "HW" else "SW"))
                     )
                 }
             }
             status(99, "Menyelesaikan file…")
-            if (mode == 0) {
-                e.signalEndOfInputStream()
+            if (mode == 3) {
+                while (true) {
+                    val nb = X264.flush(x264h, xOut!!, xMeta)
+                    if (nb <= 0) break
+                    writeX(nb)
+                }
+            } else if (mode == 0) {
+                e!!.signalEndOfInputStream()
             } else {
                 var idx = -1
                 var spins = 0
                 while (idx < 0) {
-                    idx = e.dequeueInputBuffer(10_000)
+                    idx = e!!.dequeueInputBuffer(10_000)
                     if (idx < 0) {
                         drain(false)
                         if (++spins > 6000) throw IllegalStateException("Encoder tidak menerima akhir stream")
                     }
                 }
-                e.queueInputBuffer(idx, 0, 0, n * 1_000_000L / fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                e!!.queueInputBuffer(idx, 0, 0, n * 1_000_000L / fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             }
-            drain(true)
+            if (mode != 3) drain(true)
             flushAudio(Long.MAX_VALUE)
             m.stop()
             ok = true
         } finally {
+            if (x264h != 0L) { try { X264.close(x264h) } catch (ignored: Throwable) {} }
             try { scene?.release() } catch (ignored: Exception) {}
             try { egl?.release() } catch (ignored: Exception) {}
             try { enc?.stop() } catch (ignored: Exception) {}

@@ -71,6 +71,9 @@ class MainActivity : Activity() {
     private lateinit var cInc: Spinner
     private lateinit var cForce: Spinner
     private lateinit var cInput: Spinner
+    private lateinit var cEnc: Spinner
+    private lateinit var cPreset: Spinner
+    private lateinit var sCrf: Slider
     private lateinit var sBitrate: Slider
 
     private lateinit var sSpeed: Slider
@@ -235,6 +238,9 @@ class MainActivity : Activity() {
         cCodec = choice("Codec", listOf("Otomatis (H.264, lalu HEVC)", "H.264", "HEVC (H.265)"))
         cBgScale = choice("Kualitas latar", listOf("1/4 resolusi (tercepat, nyaris identik)", "1/2 resolusi", "Penuh"))
         cForce = choice("Mode encoder", listOf("Paksa (coba walau di atas batas fps resmi)", "Aman (hanya yang didukung resmi)"))
+        cEnc = choice("Encoder", listOf("Otomatis (hardware, lalu x264 CPU)", "Hardware saja", "Software x264 (CPU): bisa 4K, lambat tapi kualitas tinggi"))
+        cPreset = choice("Preset x264 (lambat = lebih tajam)", listOf("ultrafast", "superfast", "veryfast", "faster", "fast", "medium"), 2)
+        sCrf = Slider("Kualitas x264 (CRF, kecil = lebih bagus)", 10.0, 28.0, 1.0, 16.0, "%.0f")
         cInput = choice("Input encoder", listOf("Otomatis (surface, lalu buffer)", "Surface saja", "Buffer saja (lebih lambat, lebih kompatibel)"))
         sBitrate = Slider("Bitrate maksimum", 10.0, 100.0, 5.0, 100.0, "%.0f Mbps")
         cInc = choice("Audio", listOf("Sertakan audio di video", "Tanpa audio"))
@@ -400,6 +406,9 @@ class MainActivity : Activity() {
         c.includeAudio = cInc.selectedItemPosition == 0
         c.force = cForce.selectedItemPosition == 0
         c.inputMode = cInput.selectedItemPosition
+        c.encoderPref = cEnc.selectedItemPosition
+        c.swPreset = cPreset.selectedItemPosition
+        c.crf = sCrf.value.toInt()
         c.bitrateMbps = sBitrate.value.toInt()
         c.start = max(0.0, num(etStart, 0.0))
         var dur = num(etDur, 0.0)

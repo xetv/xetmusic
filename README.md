@@ -19,3 +19,10 @@ Port native dari `xetmusic` web: latar shader Apple-Music-style + video lengkap 
 ## Belum ada / berbeda dari versi web
 - Font kustom, efek "per huruf" (dijadikan per kata), dan resume checkpoint belum ada.
 - Kode belum pernah dikompilasi/diuji di perangkat saat ditulis: kalau workflow gagal, kirim log error-nya.
+
+
+## Encoder software x264 (untuk 4K di HP yang encoder hardware-nya mentok 1080p)
+- Workflow meng-clone dan meng-compile **x264** (GPL) untuk arm64 lewat NDK, lalu dihubungkan lewat JNI (`app/src/main/cpp`).
+- Mode "Otomatis": coba hardware dulu; bila ditolak (mis. 4K di Snapdragon 680) otomatis pindah ke x264 di CPU.
+- Frame digambar di GPU, dikonversi ke NV12 di GPU, lalu dikirim ke x264. Kualitas diatur lewat CRF (default 16) dengan batas bitrate (slider bitrate = maksimum).
+- Karena memakai x264 (GPL), APK hasil build ini sebaiknya hanya untuk pemakaian pribadi.
