@@ -183,6 +183,54 @@ void main() {
 }
 """
 
+    /** RGB -> plane Y (BT.709 limited), 4 piksel dikemas per texel RGBA; baris 0 hasil baca = baris atas gambar. */
+    const val Y_FS = """#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uSrc;
+uniform ivec2 uSize;
+out vec4 o;
+float yv(ivec2 p) {
+    vec3 c = texelFetch(uSrc, p, 0).rgb;
+    float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return (16.0 + 219.0 * y) / 255.0;
+}
+void main() {
+    ivec2 f = ivec2(gl_FragCoord.xy);
+    int x = f.x * 4;
+    int row = uSize.y - 1 - f.y;
+    o = vec4(yv(ivec2(x, row)), yv(ivec2(x + 1, row)), yv(ivec2(x + 2, row)), yv(ivec2(x + 3, row)));
+}
+"""
+
+    /** RGB -> plane UV interleaved (NV12): satu texel = U0 V0 U1 V1, rata-rata blok 2x2. */
+    const val UV_FS = """#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uSrc;
+uniform ivec2 uSize;
+out vec4 o;
+vec3 avg(int cx, int cy) {
+    int px = cx * 2;
+    int r0 = uSize.y - 1 - cy * 2;
+    int r1 = r0 - 1;
+    return (texelFetch(uSrc, ivec2(px, r0), 0).rgb + texelFetch(uSrc, ivec2(px + 1, r0), 0).rgb
+        + texelFetch(uSrc, ivec2(px, r1), 0).rgb + texelFetch(uSrc, ivec2(px + 1, r1), 0).rgb) * 0.25;
+}
+vec2 cbcr(vec3 c) {
+    float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float cb = 128.0 + 224.0 * (c.b - y) / 1.8556;
+    float cr = 128.0 + 224.0 * (c.r - y) / 1.5748;
+    return vec2(cb, cr) / 255.0;
+}
+void main() {
+    ivec2 f = ivec2(gl_FragCoord.xy);
+    vec2 a = cbcr(avg(f.x * 2, f.y));
+    vec2 b = cbcr(avg(f.x * 2 + 1, f.y));
+    o = vec4(a.x, a.y, b.x, b.y);
+}
+"""
+
     const val SOLID_FS = """#version 300 es
 precision highp float;
 uniform vec4 uC;
