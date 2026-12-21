@@ -16,12 +16,28 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Runner GitHub sudah membawa Android SDK; cukup pastikan lisensi diterima.
-      - name: Accept Android SDK licenses
+      - name: Install NDK + CMake
         run: |
           SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           echo "sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Build x264 (arm64, GPL)
+        run: |
+          set -e
+          git clone --depth 1 --branch stable https://code.videolan.org/videolan/x264.git /tmp/x264
+          cd /tmp/x264
+          NDK="$ANDROID_HOME/ndk/26.1.10909125"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC="$TC/bin/aarch64-linux-android29-clang"
+          ./configure --host=aarch64-linux-android --cross-prefix="$TC/bin/llvm-" \
+            --prefix="$GITHUB_WORKSPACE/x264-out" \
+            --enable-static --enable-pic --disable-cli --disable-opencl \
+            --disable-avs --disable-swscale --disable-lavf --disable-ffms --disable-gpac --disable-lsmash
+          make -j"$(nproc)"
+          make install
+          ls -la "$GITHUB_WORKSPACE/x264-out/lib"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
