@@ -315,10 +315,11 @@ class MainActivity : Activity() {
     private fun applyLock(locked: Boolean) {
         val always = setOf<View>(btnRender, btnCancel, btnOpen)
         fun walk(v: View) {
-            if (v is ViewGroup) {
+            // Spinner adalah turunan ViewGroup, jadi harus dicek lebih dulu sebelum menelusuri anak-anaknya
+            if (v is Spinner || v is SeekBar || v is EditText || v is Button) {
+                if (v !in always) v.isEnabled = !locked
+            } else if (v is ViewGroup) {
                 for (i in 0 until v.childCount) walk(v.getChildAt(i))
-            } else if ((v is Spinner || v is SeekBar || v is EditText || v is Button) && v !in always) {
-                v.isEnabled = !locked
             }
         }
         walk(root)
