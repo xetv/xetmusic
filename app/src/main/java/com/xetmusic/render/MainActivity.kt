@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var cBgScale: Spinner
     private lateinit var cCodec: Spinner
     private lateinit var cInc: Spinner
+    private lateinit var cForce: Spinner
+    private lateinit var sBitrate: Slider
 
     private lateinit var sSpeed: Slider
     private lateinit var sSat: Slider
@@ -191,6 +193,8 @@ class MainActivity : Activity() {
         cFps = choice("FPS", listOf("24", "30", "60"), 2)
         cCodec = choice("Codec", listOf("Otomatis (H.264, lalu HEVC)", "H.264", "HEVC (H.265)"))
         cBgScale = choice("Kualitas latar", listOf("1/4 resolusi (tercepat, nyaris identik)", "1/2 resolusi", "Penuh"))
+        cForce = choice("Mode encoder", listOf("Paksa (coba walau di atas batas fps resmi)", "Aman (hanya yang didukung resmi)"))
+        sBitrate = Slider("Bitrate maksimum", 10.0, 100.0, 5.0, 100.0, "%.0f Mbps")
         cInc = choice("Audio", listOf("Sertakan audio di video", "Tanpa audio"))
         label("Mulai dari detik")
         etStart = edit("0", "0", true)
@@ -328,6 +332,8 @@ class MainActivity : Activity() {
         c.codecPref = cCodec.selectedItemPosition
         c.bgScale = intArrayOf(4, 2, 1)[cBgScale.selectedItemPosition]
         c.includeAudio = cInc.selectedItemPosition == 0
+        c.force = cForce.selectedItemPosition == 0
+        c.bitrateMbps = sBitrate.value.toInt()
         c.start = max(0.0, num(etStart, 0.0))
         var dur = num(etDur, 0.0)
         if (dur <= 0.0) dur = if (audioUri != null && audioDur > 0) max(1.0, Math.floor(audioDur - c.start)) else 10.0

@@ -67,6 +67,8 @@ class RenderConfig {
     var tsz = 0.72
     var bgScale = 4        // latar dirender di 1/bgScale resolusi, lalu di-upscale + dither penuh
     var codecPref = 0      // 0 otomatis, 1 H.264, 2 HEVC
+    var force = true       // coba encoder walau di atas batas fps resmi
+    var bitrateMbps = 100
 }
 
 object RenderBus {
@@ -80,7 +82,10 @@ object RenderBus {
 }
 
 object CodecCheck {
-    class Pick(val name: String, val mime: String, val hw: Boolean, val maxBitrate: Int, val vbr: Boolean)
+    class Pick(
+        val name: String, val mime: String, val hw: Boolean, val maxBitrate: Int, val vbr: Boolean,
+        val sizeOk: Boolean = true, val rateOk: Boolean = true, val maxFps: Int = 60, val mimeIdx: Int = 0
+    )
 
     private fun encoders(mime: String): List<MediaCodecInfo> {
         val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
@@ -103,6 +108,29 @@ object CodecCheck {
             }
         }
         return null
+    }
+
+    /** Daftar encoder kandidat, urut terbaik: hardware dulu, lalu yang resmi mendukung fps, lalu mime sesuai urutan. */
+    fun candidates(mimes: List<String>, w: Int, h: Int, fps: Int, force: Boolean): List<Pick> {
+        val out = ArrayList<Pick>()
+        for ((mi, mime) in mimes.withIndex()) {
+            for (ci in encoders(mime)) {
+                try {
+                    val cc = ci.getCapabilitiesForType(mime)
+                    val v = cc.videoCapabilities
+                    val sizeOk = v.isSizeSupported(w, h)
+                    val rateOk = sizeOk && v.areSizeAndRateSupported(w, h, fps.toDouble())
+                    if (!force && !rateOk) continue
+                    val mf = try { v.getSupportedFrameRatesFor(w, h).upper.toInt() } catch (ex: Exception) { fps }
+                    val vbr = cc.encoderCapabilities.isBitrateModeSupported(
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                    )
+                    out.add(Pick(ci.name, mime, ci.isHardwareAccelerated, v.bitrateRange.upper, vbr, sizeOk, rateOk, mf, mi))
+                } catch (ignored: Exception) {
+                }
+            }
+        }
+        return out.sortedWith(compareBy({ !it.hw }, { !it.sizeOk }, { !it.rateOk }, { it.mimeIdx }))
     }
 
     fun maxFps(mime: String, w: Int, h: Int): Int {
@@ -136,6 +164,14 @@ object CodecCheck {
                 sb.append("  ").append(sl).append(": ")
                 sb.append(if (f > 0) "hingga $f fps (hardware)" else "tidak didukung hardware").append('\n')
             }
+        }
+        sb.append("\nEncoder untuk 4K 60fps:\n")
+        val c = candidates(listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC), 3840, 2160, 60, true)
+        if (c.isEmpty()) sb.append("  (tidak ada encoder yang menerima 3840x2160)\n")
+        for (p in c) {
+            sb.append("  ").append(p.name).append(if (p.hw) " [HW]" else " [SW]")
+                .append(" resmi 4K60: ").append(if (p.rateOk) "ya" else "tidak (maks ${p.maxFps} fps)")
+                .append(", maks ${p.maxBitrate / 1_000_000} Mbps\n")
         }
         return sb.toString()
     }
@@ -316,6 +352,35 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         return enc
     }
 
+    private class Opened(val codec: MediaCodec, val surface: Surface, val pick: CodecCheck.Pick)
+
+    /** Coba kandidat satu per satu (hardware dulu); tiap kandidat dicoba dengan beberapa variasi konfigurasi. */
+    private fun openEncoder(cands: List<CodecCheck.Pick>, W: Int, H: Int, fps: Int): Opened {
+        val errs = StringBuilder()
+        for (c in cands) {
+            val br = min((cfg.bitrateMbps * 1_000_000L), c.maxBitrate.toLong()).toInt()
+            val attempts = ArrayList<Pair<Int, Boolean>>()
+            attempts.add(Pair(fps, true))
+            attempts.add(Pair(fps, false))
+            val lo = min(fps, c.maxFps)
+            if (lo != fps && lo > 0) attempts.add(Pair(lo, false))
+            for (a in attempts) {
+                var codec: MediaCodec? = null
+                try {
+                    codec = configureEncoder(c, W, H, a.first, br, a.second)
+                    val surf = codec.createInputSurface()
+                    codec.start()
+                    return Opened(codec, surf, c)
+                } catch (ex: Exception) {
+                    errs.append(c.name).append(" (").append(a.first).append(" fps): ")
+                        .append(ex.message ?: ex.javaClass.simpleName).append('\n')
+                    try { codec?.release() } catch (ignored: Exception) {}
+                }
+            }
+        }
+        throw IllegalStateException("Semua encoder gagal untuk ${W}x$H $fps fps:\n$errs")
+    }
+
     /** Menjalankan render penuh. Mengembalikan URI file hasil (di Movies/XetMusic). */
     fun run(): String {
         val cancelled = { RenderBus.cancel }
@@ -353,15 +418,8 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             2 -> listOf(MediaFormat.MIMETYPE_VIDEO_HEVC)
             else -> listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
         }
-        var found: CodecCheck.Pick? = null
-        for (mm in order) {
-            found = CodecCheck.find(mm, W, H, fps)
-            if (found != null) break
-        }
-        val pick: CodecCheck.Pick = found ?: throw IllegalStateException(CodecCheck.explain(W, H, fps))
-        var br = min(80e6, max(16e6, W.toDouble() * H * fps * 0.35))
-        if (pick.mime == MediaFormat.MIMETYPE_VIDEO_HEVC) br *= 0.7
-        val bitrate = min(br.toInt(), pick.maxBitrate)
+        val cands = CodecCheck.candidates(order, W, H, fps, cfg.force)
+        if (cands.isEmpty()) throw IllegalStateException(CodecCheck.explain(W, H, fps))
 
         // output (MediaStore → Movies/XetMusic)
         val base = (if (cfg.title.isNotBlank()) cfg.title else "xet").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "xet" }
@@ -384,15 +442,12 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         try {
             val m: MediaMuxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             mux = m
-            val e: MediaCodec = try {
-                configureEncoder(pick, W, H, fps, bitrate, true)
-            } catch (ex: Exception) {
-                configureEncoder(pick, W, H, fps, bitrate, false)
-            }
+            val op = openEncoder(cands, W, H, fps)
+            val e: MediaCodec = op.codec
             enc = e
-            val surface: Surface = e.createInputSurface()
+            val surface: Surface = op.surface
             inSurface = surface
-            e.start()
+            val pick: CodecCheck.Pick = op.pick
             val eglc = EglCore(surface)
             egl = eglc
 
@@ -489,7 +544,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     status(
                         min(99, pct),
                         "Frame ${i + 1}/$n · ${"%.1f".format(rate)} fps · sisa ±${left / 60}m ${left % 60}d · " +
-                            "${W}x$H ${if (pick.mime == MediaFormat.MIMETYPE_VIDEO_HEVC) "HEVC" else "H.264"}"
+                            "${W}x$H ${if (pick.mime == MediaFormat.MIMETYPE_VIDEO_HEVC) "HEVC" else "H.264"} ${if (pick.hw) "HW" else "SW"}"
                     )
                 }
             }
