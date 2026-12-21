@@ -1,0 +1,369 @@
+package com.xetmusic.render
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class MainActivity : Activity() {
+    private lateinit var root: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var coverUri: Uri? = null
+    private var audioUri: Uri? = null
+    private var vinylUri: Uri? = null
+    private var lrcText = ""
+    private var audioDur = 0.0
+
+    private lateinit var coverInfo: TextView
+    private lateinit var audioInfo: TextView
+    private lateinit var lrcInfo: TextView
+    private lateinit var vinylInfo: TextView
+    private lateinit var etTitle: EditText
+    private lateinit var etArtist: EditText
+    private lateinit var etStart: EditText
+    private lateinit var etDur: EditText
+    private lateinit var etOff: EditText
+    private lateinit var etGap: EditText
+
+    private lateinit var cFull: Spinner
+    private lateinit var cMode: Spinner
+    private lateinit var cSrc: Spinner
+    private lateinit var cStyle: Spinner
+    private lateinit var cRatio: Spinner
+    private lateinit var cRes: Spinner
+    private lateinit var cFps: Spinner
+    private lateinit var cPl: Spinner
+    private lateinit var cBgv: Spinner
+    private lateinit var cEn: Spinner
+    private lateinit var cHs: Spinner
+    private lateinit var cAl: Spinner
+    private lateinit var cGl: Spinner
+    private lateinit var cFx: Spinner
+    private lateinit var cBgScale: Spinner
+    private lateinit var cCodec: Spinner
+    private lateinit var cInc: Spinner
+
+    private lateinit var sSpeed: Slider
+    private lateinit var sSat: Slider
+    private lateinit var sBri: Slider
+    private lateinit var sExp: Slider
+    private lateinit var sCon: Slider
+    private lateinit var sVib: Slider
+    private lateinit var sSens: Slider
+    private lateinit var sTail: Slider
+    private lateinit var sRpm: Slider
+    private lateinit var sVout: Slider
+    private lateinit var sLsz: Slider
+    private lateinit var sTsz: Slider
+    private lateinit var sFin: Slider
+    private lateinit var sHold: Slider
+
+    private lateinit var progress: ProgressBar
+    private lateinit var statusTv: TextView
+    private lateinit var btnRender: Button
+    private lateinit var btnCancel: Button
+    private lateinit var btnOpen: Button
+    private var shownResult: String? = null
+
+    private inner class Slider(label: String, val min: Double, max: Double, val step: Double, init: Double, val fmt: String) {
+        val tv = TextView(this@MainActivity)
+        val sb = SeekBar(this@MainActivity)
+        val title = label
+        val value: Double get() = min + sb.progress * step
+
+        init {
+            sb.max = ((max - min) / step).roundToInt()
+            sb.progress = ((init - min) / step).roundToInt()
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) = upd()
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+            upd()
+            root.addView(tv)
+            root.addView(sb)
+        }
+
+        private fun upd() {
+            tv.text = title + ": " + String.format(fmt, value)
+        }
+    }
+
+    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+
+    private fun label(t: String, bold: Boolean = false): TextView {
+        val tv = TextView(this)
+        tv.text = t
+        tv.setPadding(0, dp(10), 0, dp(2))
+        if (bold) tv.textSize = 18f
+        root.addView(tv)
+        return tv
+    }
+
+    private fun button(t: String, onClick: () -> Unit): Button {
+        val b = Button(this)
+        b.text = t
+        b.isAllCaps = false
+        b.setOnClickListener { onClick() }
+        root.addView(b)
+        return b
+    }
+
+    private fun choice(title: String, opts: List<String>, def: Int = 0): Spinner {
+        label(title)
+        val s = Spinner(this)
+        s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+        s.setSelection(def)
+        root.addView(s)
+        return s
+    }
+
+    private fun edit(hint: String, text: String = "", number: Boolean = false): EditText {
+        val e = EditText(this)
+        e.hint = hint
+        e.setText(text)
+        if (number) e.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        e.setSingleLine(true)
+        root.addView(e)
+        return e
+    }
+
+    private fun pick(type: String, code: Int) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = type
+        startActivityForResult(i, code)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val sv = ScrollView(this)
+        root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(16), dp(24), dp(16), dp(40))
+        sv.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(sv)
+
+        label("Xet Music Render", true)
+        label("Render native: GPU → encoder hardware (tanpa salinan memori), jalan di latar belakang.")
+        button("Cek dukungan encoder perangkat") {
+            AlertDialog.Builder(this).setTitle("Encoder hardware").setMessage(CodecCheck.report())
+                .setPositiveButton("OK", null).show()
+        }
+
+        label("Bahan", true)
+        button("Pilih cover (gambar)") { pick("image/*", 1) }
+        coverInfo = label("Belum dipilih")
+        button("Pilih lagu (MP3/WAV/M4A/OGG)") { pick("audio/*", 2) }
+        audioInfo = label("Belum ada lagu")
+        button("Pilih lirik (.lrc)") { pick("*/*", 3) }
+        lrcInfo = label("Belum ada lirik. Mendukung LRC biasa dan per kata.")
+        button("Gambar vinyl kustom (opsional)") { pick("image/*", 4) }
+        vinylInfo = label("Bawaan")
+        etTitle = edit("Judul lagu")
+        etArtist = edit("Artis")
+
+        label("Hasil", true)
+        cFull = choice("Hasil video", listOf("Latar saja", "Video lengkap (cover, vinyl, judul, lirik)"), 1)
+        cRatio = choice("Rasio", listOf("16:9", "9:16", "1:1"))
+        cRes = choice("Resolusi", listOf("1080p", "2K", "4K"), 2)
+        cFps = choice("FPS", listOf("24", "30", "60"), 2)
+        cCodec = choice("Codec", listOf("Otomatis (H.264, lalu HEVC)", "H.264", "HEVC (H.265)"))
+        cBgScale = choice("Kualitas latar", listOf("1/4 resolusi (tercepat, nyaris identik)", "1/2 resolusi", "Penuh"))
+        cInc = choice("Audio", listOf("Sertakan audio di video", "Tanpa audio"))
+        label("Mulai dari detik")
+        etStart = edit("0", "0", true)
+        label("Durasi detik (kosong = sesuai lagu)")
+        etDur = edit("otomatis", "", true)
+
+        label("Latar", true)
+        cMode = choice("Animasi", listOf("Default", "Ikuti musik"), 1)
+        cSrc = choice("Sumber warna", listOf("Mesh ala Apple", "Palet"))
+        cStyle = choice("Gaya", listOf("Kabut", "Gelombang", "Sorot"))
+        sSens = Slider("Sensitivitas musik", 0.3, 2.5, 0.1, 1.0, "%.1fx")
+        sSpeed = Slider("Kecepatan", 0.1, 20.0, 0.1, 1.0, "%.1fx")
+        sSat = Slider("Saturasi", 0.0, 2.5, 0.05, 1.0, "%.2fx")
+        sBri = Slider("Kecerahan", -50.0, 50.0, 1.0, 0.0, "%.0f")
+        sExp = Slider("Exposure", -2.0, 2.0, 0.05, 0.0, "%.2f")
+        sCon = Slider("Kontras", -50.0, 100.0, 1.0, 0.0, "%.0f")
+        sVib = Slider("Vibrance", -100.0, 100.0, 1.0, 0.0, "%.0f")
+
+        label("Lirik & adegan (Video lengkap)", true)
+        label("Geser lirik detik (minus = lebih awal)")
+        etOff = edit("0", "0", true)
+        label("Jeda minimal untuk animasi ke tengah (detik)")
+        etGap = edit("6", "6", true)
+        cPl = choice("Highlight LRC biasa", listOf("Per baris", "Per kata (perkiraan)"))
+        cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil)", "Baris biasa"))
+        cEn = choice("Ending video", listOf("Bersamaan", "Berurutan (kebalikan intro)"))
+        sTail = Slider("Ekor tambahan (Ending berurutan, sampai akhir lagu)", 0.0, 15.0, 1.0, 5.0, "%.0f s")
+        cHs = choice("Gaya highlight lirik", listOf("Sapuan kata", "Fokus atas", "Baris tengah"))
+        cAl = choice("Rata lirik", listOf("Tengah", "Kiri"))
+        cGl = choice("Glow kata aktif", listOf("Mati", "Nyala"))
+        cFx = choice("Efek kata aktif", listOf("Mati", "Per kata (naik + kilau)", "Per huruf (sementara = per kata)"), 1)
+        sRpm = Slider("Putaran vinyl", 3.0, 45.0, 1.0, 18.0, "%.0f rpm")
+        sVout = Slider("Lama vinyl keluar", 1.0, 10.0, 0.1, 4.0, "%.1f s")
+        sLsz = Slider("Ukuran lirik", 0.6, 1.4, 0.02, 1.0, "%.2f")
+        sTsz = Slider("Ukuran judul & artis", 0.4, 1.2, 0.02, 0.72, "%.2f")
+        sFin = Slider("Fade in awal", 0.5, 8.0, 0.1, 3.0, "%.1f s")
+        sHold = Slider("Tahan album di tengah", 0.0, 10.0, 0.5, 0.0, "%.1f s")
+
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        progress.max = 100
+        root.addView(progress)
+        statusTv = label("Siap.")
+        btnRender = button("Render (MP4)") { startRender() }
+        btnCancel = button("Batalkan") { RenderBus.cancel = true }
+        btnOpen = button("Buka video hasil") {
+            val r = RenderBus.result
+            if (r != null) {
+                val i = Intent(Intent.ACTION_VIEW)
+                i.setDataAndType(Uri.parse(r), "video/mp4")
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try { startActivity(i) } catch (ignored: Exception) {
+                    Toast.makeText(this, "Tidak ada pemutar video", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        btnOpen.visibility = View.GONE
+        btnCancel.visibility = View.GONE
+        poll.run()
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            val running = RenderBus.running
+            progress.progress = RenderBus.percent
+            val err = RenderBus.error
+            statusTv.text = if (!running && err != null) "Gagal/berhenti: $err" else RenderBus.text.ifEmpty { "Siap." }
+            btnRender.isEnabled = !running
+            btnCancel.visibility = if (running) View.VISIBLE else View.GONE
+            val res = RenderBus.result
+            btnOpen.visibility = if (!running && res != null) View.VISIBLE else View.GONE
+            if (!running && res != null && res != shownResult) {
+                shownResult = res
+                Toast.makeText(this@MainActivity, "Render selesai", Toast.LENGTH_LONG).show()
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(poll)
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (ignored: Exception) {
+        }
+        val name = uri.lastPathSegment ?: "dipilih"
+        when (requestCode) {
+            1 -> { coverUri = uri; coverInfo.text = "Cover: $name" }
+            2 -> {
+                audioUri = uri
+                audioDur = AudioPipeline.durationSec(this, uri)
+                audioInfo.text = "Lagu: $name (" + String.format("%.1f", audioDur) + " dtk)"
+                cMode.setSelection(1)
+            }
+            3 -> {
+                try {
+                    lrcText = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                    lrcInfo.text = "Lirik: $name (" + Lrc.parse(lrcText).size + " baris)"
+                } catch (e: Exception) {
+                    lrcInfo.text = "Lirik gagal dibaca"
+                }
+            }
+            4 -> { vinylUri = uri; vinylInfo.text = "Vinyl: $name" }
+        }
+    }
+
+    private fun num(e: EditText, def: Double): Double = e.text.toString().trim().toDoubleOrNull() ?: def
+
+    private fun startRender() {
+        val cv = coverUri
+        if (cv == null) {
+            Toast.makeText(this, "Pilih cover dulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
+        val c = RenderConfig()
+        c.cover = cv
+        c.audio = audioUri
+        c.vinyl = vinylUri
+        c.lrc = lrcText
+        c.title = etTitle.text.toString()
+        c.artist = etArtist.text.toString()
+        c.ratio = cRatio.selectedItemPosition
+        c.res = intArrayOf(1080, 1440, 2160)[cRes.selectedItemPosition]
+        c.fps = intArrayOf(24, 30, 60)[cFps.selectedItemPosition]
+        c.codecPref = cCodec.selectedItemPosition
+        c.bgScale = intArrayOf(4, 2, 1)[cBgScale.selectedItemPosition]
+        c.includeAudio = cInc.selectedItemPosition == 0
+        c.start = max(0.0, num(etStart, 0.0))
+        var dur = num(etDur, 0.0)
+        if (dur <= 0.0) dur = if (audioUri != null && audioDur > 0) max(1.0, Math.floor(audioDur - c.start)) else 10.0
+        c.full = cFull.selectedItemPosition == 1
+        c.ending = cEn.selectedItemPosition == 1
+        if (c.full && c.ending && audioUri != null && c.start + dur >= audioDur - 1.5) dur += sTail.value
+        c.dur = dur
+        c.musicMode = cMode.selectedItemPosition == 1 && audioUri != null
+        c.mesh = cSrc.selectedItemPosition == 0
+        c.style = cStyle.selectedItemPosition
+        c.sens = sSens.value
+        c.speed = sSpeed.value
+        c.sat = sSat.value
+        c.bri = sBri.value / 100.0
+        c.exp = sExp.value
+        c.con = sCon.value / 100.0
+        c.vib = sVib.value / 100.0
+        c.off = num(etOff, 0.0)
+        c.gap = num(etGap, 6.0)
+        c.flatLines = cPl.selectedItemPosition == 0
+        c.bgv = cBgv.selectedItemPosition == 0
+        c.hs = cHs.selectedItemPosition
+        c.left = cAl.selectedItemPosition == 1
+        c.glow = cGl.selectedItemPosition == 1
+        c.fx = if (cFx.selectedItemPosition == 0) 0 else 1
+        c.vrpm = sRpm.value
+        c.vout = sVout.value
+        c.lsz = sLsz.value
+        c.tsz = sTsz.value
+        c.fin = sFin.value
+        c.hold = sHold.value
+        RenderBus.config = c
+        RenderBus.error = null
+        RenderBus.result = null
+        shownResult = null
+        statusTv.text = "Memulai…"
+        startForegroundService(Intent(this, RenderService::class.java))
+    }
+}
