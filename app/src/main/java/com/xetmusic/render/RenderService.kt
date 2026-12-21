@@ -64,7 +64,8 @@ class RenderService : Service() {
                 RenderBus.text = "Dibatalkan"
                 RenderBus.error = "Render dibatalkan"
             } catch (t: Throwable) {
-                RenderBus.error = (t.message ?: t.javaClass.simpleName)
+                val top = t.stackTrace.take(3).joinToString("\n") { "  at " + it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+                RenderBus.error = t.javaClass.simpleName + ": " + (t.message ?: "") + "\n" + top
                 RenderBus.text = "Gagal"
             } finally {
                 RenderBus.running = false

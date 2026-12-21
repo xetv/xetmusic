@@ -17,6 +17,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES30
+import android.os.Build
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.view.Surface
@@ -131,6 +132,28 @@ object CodecCheck {
             }
         }
         return out.sortedWith(compareBy({ !it.hw }, { !it.sizeOk }, { !it.rateOk }, { it.mimeIdx }))
+    }
+
+    /** Profil + level tertinggi (maks 5.2) yang diumumkan encoder; dipakai agar 4K60 tidak ditolak karena level default. */
+    fun topProfileLevel(p: Pick): Pair<Int, Int>? {
+        try {
+            val ci = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == p.name }
+                ?: return null
+            val hevc = p.mime == MediaFormat.MIMETYPE_VIDEO_HEVC
+            val wantProfile = if (hevc) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                else MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+            val cap = if (hevc) MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel52
+                else MediaCodecInfo.CodecProfileLevel.AVCLevel52
+            var best = -1
+            for (pl in ci.getCapabilitiesForType(p.mime).profileLevels) {
+                if (pl.profile != wantProfile) continue
+                if (hevc && (pl.level and 0x55555555) == 0) continue // hanya Main tier
+                if (pl.level <= cap && pl.level > best) best = pl.level
+            }
+            return if (best >= 0) Pair(wantProfile, best) else null
+        } catch (ex: Exception) {
+            return null
+        }
     }
 
     fun maxFps(mime: String, w: Int, h: Int): Int {
@@ -330,7 +353,9 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             ?: throw IllegalStateException("Gambar tidak bisa dibaca")
     }
 
-    private fun configureEncoder(p: CodecCheck.Pick, W: Int, H: Int, fps: Int, br: Int, extended: Boolean): MediaCodec {
+    private fun configureEncoder(
+        p: CodecCheck.Pick, W: Int, H: Int, fps: Int, br: Int, extended: Boolean, levelMax: Boolean
+    ): MediaCodec {
         val fmt = MediaFormat.createVideoFormat(p.mime, W, H)
         fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         fmt.setInteger(MediaFormat.KEY_BIT_RATE, br)
@@ -341,6 +366,15 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             fmt.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
             fmt.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
             fmt.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            // batas quantiser kasar agar encoder yang salah hitung budget tetap memakai bitrate (Android 12+)
+            if (Build.VERSION.SDK_INT >= 31) fmt.setInteger("video-qp-max", 40)
+        }
+        if (levelMax) {
+            val pl = CodecCheck.topProfileLevel(p)
+            if (pl != null) {
+                fmt.setInteger(MediaFormat.KEY_PROFILE, pl.first)
+                fmt.setInteger(MediaFormat.KEY_LEVEL, pl.second)
+            }
         }
         val enc = MediaCodec.createByCodecName(p.name)
         try {
@@ -352,27 +386,39 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         return enc
     }
 
+    private class Att(val fps: Int, val ext: Boolean, val level: Boolean, val br: Long)
+
     private class Opened(val codec: MediaCodec, val surface: Surface, val pick: CodecCheck.Pick)
 
     /** Coba kandidat satu per satu (hardware dulu); tiap kandidat dicoba dengan beberapa variasi konfigurasi. */
     private fun openEncoder(cands: List<CodecCheck.Pick>, W: Int, H: Int, fps: Int): Opened {
         val errs = StringBuilder()
         for (c in cands) {
-            val br = min((cfg.bitrateMbps * 1_000_000L), c.maxBitrate.toLong()).toInt()
-            val attempts = ArrayList<Pair<Int, Boolean>>()
-            attempts.add(Pair(fps, true))
-            attempts.add(Pair(fps, false))
-            val lo = min(fps, c.maxFps)
-            if (lo != fps && lo > 0) attempts.add(Pair(lo, false))
+            val brWant = min((cfg.bitrateMbps * 1_000_000L), c.maxBitrate.toLong())
+            // urutan seperti CapCraft: sesuai permintaan -> level tertinggi -> tanpa kunci ekstra ->
+            // deklarasi 30 fps (waktu frame tetap 60 fps) dengan bitrate makin kecil
+            val attempts = ArrayList<Att>()
+            attempts.add(Att(fps, true, false, brWant))
+            attempts.add(Att(fps, true, true, brWant))
+            attempts.add(Att(fps, false, false, brWant))
+            if (fps > 30) {
+                attempts.add(Att(30, false, false, brWant))
+                attempts.add(Att(30, false, true, brWant))
+                attempts.add(Att(30, false, false, min(brWant, 50_000_000L)))
+                attempts.add(Att(30, false, false, min(brWant, 32_000_000L)))
+            }
             for (a in attempts) {
                 var codec: MediaCodec? = null
                 try {
-                    codec = configureEncoder(c, W, H, a.first, br, a.second)
+                    codec = configureEncoder(c, W, H, a.fps, a.br.toInt(), a.ext, a.level)
                     val surf = codec.createInputSurface()
                     codec.start()
+                    RenderBus.text = "Encoder: ${c.name} (${a.fps} fps, ${a.br / 1_000_000} Mbps)"
                     return Opened(codec, surf, c)
                 } catch (ex: Exception) {
-                    errs.append(c.name).append(" (").append(a.first).append(" fps): ")
+                    errs.append(c.name).append(" [").append(a.fps).append("fps ")
+                        .append(a.br / 1_000_000).append("Mbps")
+                        .append(if (a.ext) " ext" else "").append(if (a.level) " lvl" else "").append("]: ")
                         .append(ex.message ?: ex.javaClass.simpleName).append('\n')
                     try { codec?.release() } catch (ignored: Exception) {}
                 }

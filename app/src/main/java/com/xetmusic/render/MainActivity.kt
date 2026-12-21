@@ -237,6 +237,7 @@ class MainActivity : Activity() {
         progress.max = 100
         root.addView(progress)
         statusTv = label("Siap.")
+        statusTv.setTextIsSelectable(true)
         btnRender = button("Render (MP4)") { startRender() }
         btnCancel = button("Batalkan") { RenderBus.cancel = true }
         btnOpen = button("Buka video hasil") {
