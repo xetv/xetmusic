@@ -390,6 +390,20 @@ class Scene(
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 
+    /** Lagu duet: ada baris bertanda penyanyi kedua (v2: / F:). Penyanyi 1 rata kiri, penyanyi 2 rata kanan. */
+    private val duet: Boolean = P.lines.any { it.side == 1 }
+
+    private fun rowX(side: Int, rowW: Double, left: Boolean): Double {
+        if (duet) {
+            return when (side) {
+                1 -> lyMaxW - rowW
+                2 -> (lyMaxW - rowW) / 2
+                else -> 0.0
+            }
+        }
+        return if (left) 0.0 else -rowW / 2
+    }
+
     private var curTs = 0.0
     private var curFxm = 0
 
@@ -495,7 +509,7 @@ class Scene(
         val hs = P.hs
         val fxm = if (hs == 2) 0 else P.fx
         curFxm = fxm
-        val lx = if (left) lyCx - lyMaxW / 2 else lyCx
+        val lx = if (duet || left) lyCx - lyMaxW / 2 else lyCx
         val CYA = if (hs == 1) lyTop + 0.5 * (lyCy - lyTop) else lyCy
         var acc = 0.0
         for (i in 0 until n) {
@@ -569,7 +583,7 @@ class Scene(
             for (r in rws.indices) {
                 val row = rws[r]
                 val ry = (r + 0.5 - rws.size / 2.0) * lh
-                val rx = if (left) 0.0 else -row.w / 2
+                val rx = rowX(l.side, row.w, left)
                 for (wd in row.ws) {
                     val key = (i.toLong() * 16 + 0) * 4096 + wd.i
                     word(key, l.words[wd.i], wd.w, rx + wd.x, ry, lyFont, dimL, sA, flat, lx, yc, scl, alphaG, lod)
@@ -592,7 +606,7 @@ class Scene(
                         for (r in bm.rows.indices) {
                             val row = bm.rows[r]
                             val ry = (r + 0.5 - bm.rows.size / 2.0) * bgLh
-                            val rx = if (left) 0.0 else -row.w / 2
+                            val rx = rowX(l.side, row.w, left)
                             for (wd in row.ws) {
                                 val key = (i.toLong() * 16 + (k + 1)) * 4096 + wd.i
                                 word(key, b.words[wd.i], wd.w, rx + wd.x, ry, bgF, 0.42, 0.88, bflat, lx, ty2, sc2, ag, lod)
@@ -619,7 +633,10 @@ class Scene(
             val gap = lyFont * 0.58
             for (k in 0..2) {
                 val f = clamp01(fp * 3 - k)
-                val cx = if (left) lx + r0 + k * gap else lyCx + (k - 1) * gap
+                val nextRight = duet && d.i < n && lns[d.i].side == 1
+                val cx = if (nextRight) lyCx + lyMaxW / 2 - r0 - (2 - k) * gap
+                    else if (left || duet) lx + r0 + k * gap
+                    else lyCx + (k - 1) * gap
                 quad(dotTex, cx, y, 2 * r0, 2 * r0, 0.0, al * lerp(0.3, 1.0, f))
             }
         }

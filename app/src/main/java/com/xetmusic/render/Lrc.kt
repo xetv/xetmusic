@@ -12,7 +12,10 @@ class LLine(
     val isBg: Boolean,
     var words: List<LWord>,
     var bgs: MutableList<LLine>? = null
-)
+) {
+    /** 0 = kiri/umum, 1 = kanan (penyanyi kedua), 2 = tengah (bersama). */
+    var side = 0
+}
 
 /** Port dari parseLRC / shiftLines di versi web: LRC biasa dan LRC per kata (<mm:ss.xx>). */
 object Lrc {
@@ -21,7 +24,24 @@ object Lrc {
     private val wordRe = Regex("<(\\d+):(\\d+(?:\\.\\d+)?)>")
     private val spaceRe = Regex("\\s+")
 
-    private class Tmp(var s: Double, var words: List<LWord>?, var plain: String?, var blank: Boolean)
+    private class Tmp(var s: Double, var words: List<LWord>?, var plain: String?, var blank: Boolean) {
+        var side = 0
+    }
+
+    /** Penanda penyanyi di awal baris: v1: / v2: / M: / F: / D: . Mengembalikan (sisi atau -1, teks tanpa penanda). */
+    private val singerRe = Regex("^\\s*(?:([vV])([12])|([MFD]))\\s*[:：]\\s*")
+
+    private fun singer(text: String): Pair<Int, String> {
+        val m = singerRe.find(text) ?: return Pair(-1, text)
+        val side = if (m.groupValues[2] == "1") 0
+        else if (m.groupValues[2] == "2") 1
+        else when (m.groupValues[3]) {
+            "M" -> 0
+            "F" -> 1
+            else -> 2
+        }
+        return Pair(side, text.substring(m.value.length))
+    }
     private class Item(val t: Double, val text: String)
 
     fun parse(txt: String): List<LLine> {
@@ -38,6 +58,12 @@ object Lrc {
                 rest = rest.substring(mm.value.length)
             }
             if (stamps.isEmpty()) continue
+            var lineSide = -1
+            val sg0 = singer(rest)
+            if (sg0.first >= 0) {
+                lineSide = sg0.first
+                rest = sg0.second
+            }
             val matches = wordRe.findAll(rest).toList()
             if (matches.isNotEmpty()) {
                 val items = ArrayList<Item>()
@@ -49,6 +75,13 @@ object Lrc {
                     val t = m.groupValues[1].toDouble() * 60.0 + m.groupValues[2].toDouble()
                     items.add(Item(t, rest.substring(m.range.last + 1, tEnd)))
                 }
+                if (lineSide < 0 && items.isNotEmpty()) {
+                    val sg1 = singer(items[0].text)
+                    if (sg1.first >= 0) {
+                        lineSide = sg1.first
+                        items[0] = Item(items[0].t, sg1.second)
+                    }
+                }
                 val words = ArrayList<LWord>()
                 for (q in items.indices) {
                     val tx = items[q].text.trim()
@@ -59,7 +92,7 @@ object Lrc {
                 if (words.isEmpty()) continue
                 for (st in stamps) {
                     val d = st - stamps[0]
-                    tmp.add(Tmp(words[0].s + d, words.map { LWord(it.w, it.s + d, it.e + d, it.open) }, null, false))
+                    tmp.add(Tmp(words[0].s + d, words.map { LWord(it.w, it.s + d, it.e + d, it.open) }, null, false).also { it.side = max(0, lineSide) })
                 }
             } else {
                 val text = rest.trim()
@@ -67,7 +100,7 @@ object Lrc {
                     for (st in stamps) tmp.add(Tmp(st, null, null, true))
                     continue
                 }
-                for (st in stamps) tmp.add(Tmp(st, null, text, false))
+                for (st in stamps) tmp.add(Tmp(st, null, text, false).also { it.side = max(0, lineSide) })
             }
         }
         val sorted = tmp.sortedBy { it.s }
@@ -107,7 +140,7 @@ object Lrc {
             }
             if (words.isEmpty()) continue
             val isBg = words[0].w.startsWith("(") && words[words.size - 1].w.endsWith(")")
-            lines.add(LLine(words[0].s, e, l.plain != null, isBg, words))
+            lines.add(LLine(words[0].s, e, l.plain != null, isBg, words).also { it.side = l.side })
         }
         return lines
     }
@@ -118,6 +151,7 @@ object Lrc {
         for (l in src) {
             val ws = l.words.map { LWord(it.w, it.s + off, it.e + off) }
             val t = LLine(l.s + off, l.e + off, l.plain, false, ws)
+            t.side = l.side
             if (grp && l.isBg && out.isNotEmpty()) {
                 ws[0].w = ws[0].w.replace(Regex("^\\("), "")
                 ws[ws.size - 1].w = ws[ws.size - 1].w.replace(Regex("\\)$"), "")

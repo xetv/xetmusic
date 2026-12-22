@@ -22,6 +22,7 @@ class Seg(val k: Int) {
     var t2 = 0.0; var t3 = 0.0; var t5 = 0.0; var t6 = 0.0
     var m = false; var spd = 0.0; var rv0 = 0.0; var rvd = 0.0; var sl0 = 0.0; var sld = 0.0
     var r0 = 0.0; var rt = 0.0
+    var h = false   // outro setelah masa tahan (cover sudah di tengah)
 }
 
 class Sw(var t: Double, var d: Double)
@@ -66,8 +67,14 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                     else if (ts < s.t6) st.ta = 0.0
                     else st.ta = sm((ts - s.t6) / s.tb)
                 }
-                else -> {
+                3 -> {
+                    // instrumen panjang di akhir: lirik memudar, cover ke tengah, vinyl tetap keluar
                     st.la = 1 - sm((ts - s.a) / s.fo)
+                    st.p = 1 - eio((ts - s.t2) / s.sl)
+                    st.ta = if (ts < s.t3) 1 - sm((ts - s.a) / s.fo) else sm((ts - s.t3) / s.tb)
+                }
+                else -> {
+                    st.la = if (s.h) 0.0 else 1 - sm((ts - s.a) / s.fo)
                     if (s.m) {
                         st.sp = 1 - eio((ts - s.a) / s.spd)
                         st.vo = 1 - eio((ts - s.rv0) / s.rvd)
@@ -78,6 +85,7 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                         st.vo = 1 - u
                         st.sp = 1 - eio((ts - s.r0) / (s.rt * 0.7))
                     }
+                    if (s.h) st.p = 0.0
                 }
             }
             break
@@ -161,7 +169,27 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                                 tl.dots.add(Dot(me + 0.3, ns, i, 1.0))
                             }
                         } else if (T1 - me >= 3.5) {
-                            if (P.en) {
+                            // instrumen panjang di akhir lagu: tahan dulu, outro baru dimulai mendekati akhir
+                            val FEh = if (P.fin > 0) P.fin else 3.0
+                            val RVh = if (P.vout > 0) P.vout else 4.0
+                            val needH = if (P.en) 1.2 + RVh + FEh else 2.2 + 1.0
+                            if (T1 - me >= needH + 6.0) {
+                                val FO = 0.7; val SL = 1.5; val TB = 0.6
+                                val oa = T1 - needH
+                                val hs = Seg(3)
+                                hs.a = me; hs.b = oa; hs.fo = FO; hs.sl = SL; hs.tb = TB
+                                hs.t2 = me + FO; hs.t3 = me + FO + SL
+                                tl.segs.add(hs)
+                                val os = Seg(2)
+                                os.h = true; os.a = oa; os.b = T1
+                                if (P.en) {
+                                    os.m = true; os.spd = 1.2; os.rv0 = oa + 1.2; os.rvd = RVh
+                                    fov = FEh
+                                } else {
+                                    os.r0 = oa; os.rt = 2.2
+                                }
+                                tl.segs.add(os)
+                            } else if (P.en) {
                                 val FO = 1.0; val SPD = 1.2
                                 val RV = if (P.vout > 0) P.vout else 4.0
                                 val SLD = 2.0
