@@ -9,9 +9,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -38,6 +42,7 @@ class MainActivity : Activity() {
     private var fontTitle: Uri? = null
     private var fontArtist: Uri? = null
     private lateinit var lockSwitch: Switch
+    private lateinit var preview: PreviewController
     private lateinit var fontInfo: TextView
     private var audioDur = 0.0
 
@@ -119,10 +124,15 @@ class MainActivity : Activity() {
 
         private fun upd() {
             tv.text = title + ": " + String.format(fmt, value)
+            settingChanged()
         }
     }
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+
+    private fun settingChanged() {
+        if (::preview.isInitialized) preview.scheduleRefresh()
+    }
 
     private fun label(t: String, bold: Boolean = false): TextView {
         val tv = TextView(this)
@@ -147,6 +157,10 @@ class MainActivity : Activity() {
         val s = Spinner(this)
         s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
         s.setSelection(def)
+        s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = settingChanged()
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
         root.addView(s)
         return s
     }
@@ -157,6 +171,11 @@ class MainActivity : Activity() {
         e.setText(text)
         if (number) e.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         e.setSingleLine(true)
+        e.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = settingChanged()
+        })
         root.addView(e)
         return e
     }
@@ -181,7 +200,18 @@ class MainActivity : Activity() {
         lockSwitch.text = "Kunci pengaturan (aman saat scroll)"
         lockSwitch.isChecked = true
         lockSwitch.setPadding(dp(16), dp(12), dp(16), dp(12))
-        outer.addView(lockSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        preview = PreviewController(this) { buildConfig() }
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.addView(lockSwitch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val btnPreview = Button(this)
+        btnPreview.text = "▶ Preview"
+        btnPreview.isAllCaps = false
+        btnPreview.setOnClickListener { preview.toggle() }
+        bar.addView(btnPreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        outer.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        outer.addView(preview.panel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         outer.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(outer)
 
@@ -332,6 +362,7 @@ class MainActivity : Activity() {
             val err = RenderBus.error
             statusTv.text = if (!running && err != null) "Gagal/berhenti: $err" else RenderBus.text.ifEmpty { "Siap." }
             btnRender.isEnabled = !running
+            preview.onRenderRunning(running)
             btnCancel.visibility = if (running) View.VISIBLE else View.GONE
             val res = RenderBus.result
             btnOpen.visibility = if (!running && res != null) View.VISIBLE else View.GONE
@@ -343,8 +374,19 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        preview.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        preview.onResume()
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        preview.release()
         super.onDestroy()
     }
 
@@ -379,18 +421,16 @@ class MainActivity : Activity() {
             6 -> { fontTitle = uri; updateFontInfo() }
             7 -> { fontArtist = uri; updateFontInfo() }
         }
+        settingChanged()
     }
 
     private fun num(e: EditText, def: Double): Double = e.text.toString().trim().toDoubleOrNull() ?: def
 
-    private fun startRender() {
+    private fun buildConfig(): RenderConfig? {
         val cv = coverUri
         if (cv == null) {
             Toast.makeText(this, "Pilih cover dulu", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+            return null
         }
         val c = RenderConfig()
         c.cover = cv
@@ -445,6 +485,14 @@ class MainActivity : Activity() {
         c.fontLyric = fontLyric
         c.fontTitle = fontTitle
         c.fontArtist = fontArtist
+        return c
+    }
+
+    private fun startRender() {
+        val c = buildConfig() ?: return
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
         val long = Math.round(c.res * 16.0 / 9.0 / 2.0) * 2
         val dims = when (c.ratio) { 0 -> "${long}x${c.res}"; 1 -> "${c.res}x$long"; else -> "${c.res}x${c.res}" }
         AlertDialog.Builder(this)

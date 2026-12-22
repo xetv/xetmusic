@@ -322,7 +322,7 @@ private class EglCore(surface: Surface?) {
 }
 
 /** Latar: shader dirender di resolusi rendah (half-float), lalu di-upscale bilinear + dither di resolusi penuh. */
-private class Background(private val W: Int, private val H: Int, scale: Int) {
+internal class Background(private val W: Int, private val H: Int, scale: Int) {
     private val bgProg = Gl.program(Shaders.FULLSCREEN_VS, Shaders.BG_FS)
     private val compProg = Gl.program(Shaders.FULLSCREEN_VS, Shaders.COMP_FS)
     private val fw = max(16, ceil(W.toDouble() / scale).toInt())
@@ -379,6 +379,16 @@ private class Background(private val W: Int, private val H: Int, scale: Int) {
             GLES30.glDeleteTextures(1, t, 0)
         }
         return ok
+    }
+
+    fun release() {
+        try {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(tex), 0)
+            GLES30.glDeleteProgram(bgProg)
+            GLES30.glDeleteProgram(compProg)
+        } catch (ignored: Exception) {
+        }
     }
 
     fun render(
