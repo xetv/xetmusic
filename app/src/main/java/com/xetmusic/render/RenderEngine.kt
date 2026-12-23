@@ -91,6 +91,7 @@ object RenderBus {
     @Volatile var result: String? = null
     @Volatile var error: String? = null
     @Volatile var config: RenderConfig? = null
+    @Volatile var resume = false
 }
 
 object CodecCheck {
@@ -703,7 +704,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
     }
 
     /** Menjalankan render penuh. Mengembalikan URI file hasil (di Movies/XetMusic). */
-    fun run(): String {
+    fun run(resume: Boolean = false): String {
         val cancelled = { RenderBus.cancel }
         val fps = cfg.fps
         val n = ceil(cfg.dur * fps).toInt()
@@ -711,6 +712,23 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         var H = cfg.res
         val long = (Math.round(cfg.res * 16.0 / 9.0 / 2.0) * 2).toInt()
         if (cfg.ratio == 0) W = long else if (cfg.ratio == 1) H = long
+
+        // lanjutkan render yang terputus (progres disimpan di files/xetjob oleh RenderJob)
+        var startFrame = 0
+        var resumeOff = 0L
+        var savedF: RenderJob.Fmt? = null
+        RenderJob.discardOut(ctx)
+        if (resume) {
+            val rc = RenderJob.cut(ctx, fps)
+            val sf = RenderJob.loadFmt(ctx)
+            if (rc.frame > 0 && sf != null && sf.w == W && sf.h == H && sf.fps == fps) {
+                startFrame = minOf(rc.frame, n)
+                resumeOff = rc.offset
+                savedF = sf
+            }
+        }
+        if (startFrame == 0) RenderJob.begin(ctx, cfg) else RenderJob.truncate(ctx, resumeOff)
+        val sFmt: RenderJob.Fmt? = savedF
 
         status(0, "Membaca cover…")
         val cover = decodeBitmap(cfg.cover, 1600)
@@ -750,6 +768,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         values.put(MediaStore.Video.Media.IS_PENDING, 1)
         val outUri = ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Tidak bisa membuat file hasil")
+        RenderJob.saveOut(ctx, outUri.toString())
         val pfd = ctx.contentResolver.openFileDescriptor(outUri, "rw")
             ?: throw IllegalStateException("Tidak bisa membuka file hasil")
 
@@ -758,11 +777,14 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
         var egl: EglCore? = null
         var scene: Scene? = null
         var mux: MediaMuxer? = null
+        var jw: RenderJob.Writer? = null
         var ok = false
         var x264h = 0L
         try {
             val m: MediaMuxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             mux = m
+            val jwr: RenderJob.Writer? = try { RenderJob.Writer(ctx) } catch (ex: Exception) { null }
+            jw = jwr
             var opTry: Opened? = null
             if (cfg.encoderPref != 2) {
                 if (cands.isEmpty()) {
@@ -841,11 +863,26 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                         continue
                     }
                     if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        if (started) throw IllegalStateException("Format encoder berubah")
-                        vTrack = m.addTrack(e!!.outputFormat)
+                        val of = e!!.outputFormat
+                        if (started) {
+                            // render dilanjutkan: track sudah dibuat dari format tersimpan, pastikan encoder baru identik
+                            if (sFmt == null) throw IllegalStateException("Format encoder berubah")
+                            val c0 = if (of.containsKey("csd-0")) RenderJob.bytesOf(of.getByteBuffer("csd-0")) else null
+                            if (c0 != null && !c0.contentEquals(sFmt.csd0)) {
+                                throw IllegalStateException("Encoder sekarang menghasilkan format berbeda dari render sebelumnya, tidak bisa disambung. Buang render tersimpan lalu render ulang dari awal.")
+                            }
+                            continue
+                        }
+                        vTrack = m.addTrack(of)
                         if (aacF != null) aTrack = m.addTrack(aacF.format)
                         m.start()
                         started = true
+                        try {
+                            val c0 = if (of.containsKey("csd-0")) RenderJob.bytesOf(of.getByteBuffer("csd-0")) else null
+                            val c1 = if (of.containsKey("csd-1")) RenderJob.bytesOf(of.getByteBuffer("csd-1")) else null
+                            if (c0 != null) RenderJob.saveFmt(ctx, RenderJob.Fmt(pick?.mime ?: MediaFormat.MIMETYPE_VIDEO_AVC, W, H, fps, c0, c1))
+                        } catch (ignored: Exception) {
+                        }
                         continue
                     }
                     if (idx < 0) continue
@@ -855,6 +892,15 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                         buf.position(info.offset)
                         buf.limit(info.offset + info.size)
                         flushAudio(info.presentationTimeUs)
+                        if (jwr != null) {
+                            try {
+                                val dup = buf.duplicate()
+                                val arr = ByteArray(info.size)
+                                dup.get(arr)
+                                jwr.write(info.presentationTimeUs, info.flags, arr)
+                            } catch (ignored: Exception) {
+                            }
+                        }
                         m.writeSampleData(vTrack, buf, info)
                     }
                     e!!.releaseOutputBuffer(idx, false)
@@ -879,14 +925,23 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                 hb.position(0)
                 hb.get(sps)
                 hb.get(pps)
-                val xf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
-                xf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                xf.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
-                xf.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                vTrack = m.addTrack(xf)
-                if (aacF != null) aTrack = m.addTrack(aacF.format)
-                m.start()
-                started = true
+                if (sFmt != null) {
+                    // render dilanjutkan: header x264 harus sama persis dengan yang tersimpan; track dibuat sebelum loop
+                    val sc1 = sFmt.csd1
+                    if (!sFmt.csd0.contentEquals(sps) || sc1 == null || !sc1.contentEquals(pps)) {
+                        throw IllegalStateException("Encoder sekarang menghasilkan format berbeda dari render sebelumnya, tidak bisa disambung. Buang render tersimpan lalu render ulang dari awal.")
+                    }
+                } else {
+                    val xf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H)
+                    xf.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    xf.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                    xf.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    vTrack = m.addTrack(xf)
+                    if (aacF != null) aTrack = m.addTrack(aacF.format)
+                    m.start()
+                    started = true
+                    try { RenderJob.saveFmt(ctx, RenderJob.Fmt(MediaFormat.MIMETYPE_VIDEO_AVC, W, H, fps, sps, pps)) } catch (ignored: Exception) {}
+                }
             }
 
             fun writeX(sz: Int) {
@@ -896,6 +951,14 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                 val bi = MediaCodec.BufferInfo()
                 val pts = xMeta[0] * 1_000_000L / fps
                 bi.set(0, sz, pts, if (xMeta[1] == 1L) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                if (jwr != null) {
+                    try {
+                        val arr = ByteArray(sz)
+                        ob.duplicate().get(arr)
+                        jwr.write(pts, bi.flags, arr)
+                    } catch (ignored: Exception) {
+                    }
+                }
                 flushAudio(pts)
                 m.writeSampleData(vTrack, ob, bi)
                 ob.clear()
@@ -905,8 +968,34 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             val aud = DoubleArray(4)
             var ph = 0.0
             val dt = 1.0 / fps
+            if (startFrame > 0 && sFmt != null) {
+                status(4, "Melanjutkan render dari frame $startFrame…")
+                // fase latar bersifat kumulatif, hitung ulang sampai titik lanjut (murah: hanya analisis audio)
+                for (j in 0 until startFrame) {
+                    audAt(feats, cfg.start + j * dt, cfg.sens, aud)
+                    ph += dt * (1 + (aud[0] * 0.5 + aud[1] * 0.3 + aud[2] * 0.2) * 3)
+                }
+                if (!started) {
+                    val vf = MediaFormat.createVideoFormat(sFmt.mime, W, H)
+                    vf.setByteBuffer("csd-0", ByteBuffer.wrap(sFmt.csd0))
+                    val sc1 = sFmt.csd1
+                    if (sc1 != null) vf.setByteBuffer("csd-1", ByteBuffer.wrap(sc1))
+                    vf.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    vTrack = m.addTrack(vf)
+                    if (aacF != null) aTrack = m.addTrack(aacF.format)
+                    m.start()
+                    started = true
+                }
+                // tulis ulang sample yang sudah tersimpan ke file MP4 baru
+                RenderJob.replay(ctx) { pts, fl, data ->
+                    flushAudio(pts)
+                    val bi = MediaCodec.BufferInfo()
+                    bi.set(0, data.size, pts, if ((fl and 1) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    m.writeSampleData(vTrack, ByteBuffer.wrap(data), bi)
+                }
+            }
             val t0 = System.nanoTime()
-            for (i in 0 until n) {
+            for (i in startFrame until n) {
                 if ((i and 15) == 0) {
                     if (cancelled()) throw CancelledException()
                     while (pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
@@ -960,7 +1049,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                 }
                 if ((i % 10) == 0 || i == n - 1) {
                     val el = (System.nanoTime() - t0) / 1e9
-                    val rate = if (el > 0) (i + 1) / el else 0.0
+                    val rate = if (el > 0) (i + 1 - startFrame) / el else 0.0
                     val left = if (rate > 0) ((n - i - 1) / rate).toInt() else 0
                     val pct = 5 + ((i + 1) * 94L / n).toInt()
                     status(
@@ -1002,14 +1091,18 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
             try { enc?.stop() } catch (ignored: Exception) {}
             try { enc?.release() } catch (ignored: Exception) {}
             try { inSurface?.release() } catch (ignored: Exception) {}
+            try { jw?.close() } catch (ignored: Exception) {}
             try { mux?.release() } catch (ignored: Exception) {}
             try { pfd.close() } catch (ignored: Exception) {}
             if (ok) {
                 val v = ContentValues()
                 v.put(MediaStore.Video.Media.IS_PENDING, 0)
                 ctx.contentResolver.update(outUri, v, null, null)
+                try { RenderJob.saveOut(ctx, null); RenderJob.clear(ctx) } catch (ignored: Exception) {}
             } else {
+                // file MP4 setengah jadi dibuang; progres di files/xetjob tetap ada supaya bisa dilanjutkan
                 try { ctx.contentResolver.delete(outUri, null, null) } catch (ignored: Exception) {}
+                try { RenderJob.saveOut(ctx, null) } catch (ignored: Exception) {}
             }
         }
         return outUri.toString()

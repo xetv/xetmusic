@@ -39,6 +39,8 @@ class RenderService : Service() {
         RenderBus.error = null
 
         val app = applicationContext
+        val resume = RenderBus.resume
+        RenderBus.resume = false
         Thread({
             var lastNotif = 0L
             val ticker = Thread {
@@ -56,17 +58,24 @@ class RenderService : Service() {
             }
             ticker.start()
             try {
-                val uri = RenderEngine(app, cfg).run()
+                val uri = RenderEngine(app, cfg).run(resume)
                 RenderBus.percent = 100
                 RenderBus.text = "Selesai. Tersimpan di Movies/XetMusic"
                 RenderBus.result = uri
             } catch (c: CancelledException) {
                 RenderBus.text = "Dibatalkan"
                 RenderBus.error = "Render dibatalkan"
+                try { RenderJob.discardOut(app); RenderJob.clear(app) } catch (ignored: Throwable) {}
             } catch (t: Throwable) {
                 val top = t.stackTrace.take(3).joinToString("\n") { "  at " + it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
                 RenderBus.error = t.javaClass.simpleName + ": " + (t.message ?: "") + "\n" + top
                 RenderBus.text = "Gagal"
+                val saved = try { RenderJob.savedFrames(app, cfg.fps) } catch (x: Throwable) { 0 }
+                if (saved > 0) {
+                    RenderBus.error = RenderBus.error + "\n\nProgres tersimpan sampai ±frame $saved. Buka aplikasi lalu tekan 'Lanjutkan render terputus'."
+                } else {
+                    try { RenderJob.clear(app) } catch (ignored: Throwable) {}
+                }
             } finally {
                 RenderBus.running = false
                 ticker.interrupt()

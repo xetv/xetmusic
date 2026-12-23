@@ -9,12 +9,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -27,6 +30,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -101,6 +105,10 @@ class MainActivity : Activity() {
     private lateinit var btnRender: Button
     private lateinit var btnCancel: Button
     private lateinit var btnOpen: Button
+    private lateinit var btnResume: Button
+    private lateinit var btnDiscard: Button
+    private var jobShown = false
+    private var keepOn = false
     private var shownResult: String? = null
 
     private inner class Slider(label: String, val min: Double, max: Double, val step: Double, init: Double, val fmt: String) {
@@ -239,6 +247,11 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        btnResume = button("Lanjutkan render terputus") { resumeJob() }
+        btnDiscard = button("Buang render terputus") { discardJob() }
+        btnResume.visibility = View.GONE
+        btnDiscard.visibility = View.GONE
+        button("Izinkan render tanpa batasan baterai") { askBatteryExemption() }
         label("Bahan", true)
         button("Pilih cover (gambar)") { pick("image/*", 1) }
         coverInfo = label("Belum dipilih")
@@ -343,7 +356,7 @@ class MainActivity : Activity() {
 
     /** Saat terkunci semua kontrol input mati, jadi jari yang menggeser layar tidak bisa mengubah apa pun. */
     private fun applyLock(locked: Boolean) {
-        val always = setOf<View>(btnRender, btnCancel, btnOpen)
+        val always = setOf<View>(btnRender, btnCancel, btnOpen, btnResume, btnDiscard)
         fun walk(v: View) {
             // Spinner adalah turunan ViewGroup, jadi harus dicek lebih dulu sebelum menelusuri anak-anaknya
             if (v is Spinner || v is SeekBar || v is EditText || v is Button) {
@@ -363,6 +376,18 @@ class MainActivity : Activity() {
             statusTv.text = if (!running && err != null) "Gagal/berhenti: $err" else RenderBus.text.ifEmpty { "Siap." }
             btnRender.isEnabled = !running
             preview.onRenderRunning(running)
+            if (running != keepOn) {
+                keepOn = running
+                if (running) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            val job = !running && RenderJob.exists(this@MainActivity)
+            if (job != jobShown) {
+                jobShown = job
+                btnResume.visibility = if (job) View.VISIBLE else View.GONE
+                btnDiscard.visibility = if (job) View.VISIBLE else View.GONE
+                if (job) updateJobInfo()
+            }
             btnCancel.visibility = if (running) View.VISIBLE else View.GONE
             val res = RenderBus.result
             btnOpen.visibility = if (!running && res != null) View.VISIBLE else View.GONE
@@ -488,6 +513,66 @@ class MainActivity : Activity() {
         return c
     }
 
+    private fun updateJobInfo() {
+        Thread {
+            var txt = "Lanjutkan render terputus"
+            try {
+                val c = RenderJob.loadCfg(this)
+                if (c != null) {
+                    val n = ceil(c.dur * c.fps).toInt()
+                    val s = RenderJob.savedFrames(this, c.fps)
+                    if (n > 0) txt += " (±" + (s * 100L / n).toInt() + "%)"
+                }
+            } catch (ignored: Exception) {
+            }
+            runOnUiThread { btnResume.text = txt }
+        }.start()
+    }
+
+    private fun resumeJob() {
+        val c = RenderJob.loadCfg(this)
+        if (c == null) {
+            Toast.makeText(this, "Data render tersimpan rusak, tidak bisa dilanjutkan", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
+        RenderBus.config = c
+        RenderBus.resume = true
+        RenderBus.error = null
+        RenderBus.result = null
+        shownResult = null
+        statusTv.text = "Melanjutkan…"
+        startForegroundService(Intent(this, RenderService::class.java))
+    }
+
+    private fun discardJob() {
+        AlertDialog.Builder(this)
+            .setTitle("Buang render tersimpan?")
+            .setMessage("Progres yang tersimpan dihapus dan tidak bisa dilanjutkan lagi.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Buang") { _, _ ->
+                Thread {
+                    try { RenderJob.discardOut(this); RenderJob.clear(this) } catch (ignored: Exception) {}
+                }.start()
+            }
+            .show()
+    }
+
+    private fun askBatteryExemption() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && pm.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "Sudah diizinkan tanpa batasan baterai", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName")))
+        } catch (ex: Exception) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (ignored: Exception) {}
+        }
+    }
+
     private fun startRender() {
         val c = buildConfig() ?: return
         if (Build.VERSION.SDK_INT >= 33) {
@@ -497,7 +582,8 @@ class MainActivity : Activity() {
         val dims = when (c.ratio) { 0 -> "${long}x${c.res}"; 1 -> "${c.res}x$long"; else -> "${c.res}x${c.res}" }
         AlertDialog.Builder(this)
             .setTitle("Mulai render?")
-            .setMessage("$dims @ ${c.fps} fps, durasi ${"%.0f".format(c.dur)} dtk, bitrate maks ${c.bitrateMbps} Mbps")
+            .setMessage("$dims @ ${c.fps} fps, durasi ${"%.0f".format(c.dur)} dtk, bitrate maks ${c.bitrateMbps} Mbps" +
+                (if (jobShown) "\n\nPerhatian: render terputus yang tersimpan akan dibuang." else ""))
             .setNegativeButton("Batal", null)
             .setPositiveButton("Mulai") { _, _ ->
                 RenderBus.config = c
