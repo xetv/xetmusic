@@ -300,10 +300,10 @@ class MainActivity : Activity() {
         cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil)", "Baris biasa"))
         cEn = choice("Ending video", listOf("Bersamaan", "Berurutan (kebalikan intro)"))
         sTail = Slider("Ekor tambahan (Ending berurutan, sampai akhir lagu)", 0.0, 15.0, 1.0, 5.0, "%.0f s")
-        cHs = choice("Gaya highlight lirik", listOf("Sapuan kata", "Fokus atas", "Baris tengah"))
+        cHs = choice("Gaya highlight lirik", listOf("Sapuan kata", "Fokus atas", "Baris tengah", "Tengah + sapuan kata"))
         cAl = choice("Rata lirik", listOf("Tengah", "Kiri"))
         cGl = choice("Glow kata aktif", listOf("Mati", "Nyala"))
-        cFx = choice("Efek kata aktif", listOf("Mati", "Per kata (naik + kilau)", "Per huruf (sementara = per kata)"), 1)
+        cFx = choice("Efek kata aktif", listOf("Mati", "Per kata (naik + kilau)", "Per huruf (naik berurutan)"), 1)
         sRpm = Slider("Putaran vinyl", 3.0, 45.0, 1.0, 18.0, "%.0f rpm")
         sVout = Slider("Lama vinyl keluar", 1.0, 10.0, 0.1, 4.0, "%.1f s")
         sLsz = Slider("Ukuran lirik", 0.6, 1.4, 0.02, 1.0, "%.2f")
@@ -475,7 +475,7 @@ class MainActivity : Activity() {
         c.hs = cHs.selectedItemPosition
         c.left = cAl.selectedItemPosition == 1
         c.glow = cGl.selectedItemPosition == 1
-        c.fx = if (cFx.selectedItemPosition == 0) 0 else 1
+        c.fx = cFx.selectedItemPosition
         c.vrpm = sRpm.value
         c.vout = sVout.value
         c.lsz = sLsz.value

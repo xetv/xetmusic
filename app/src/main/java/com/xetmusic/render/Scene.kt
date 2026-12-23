@@ -431,6 +431,10 @@ class Scene(
             quad(wt.tex, cxq, ty + sc * ry, bw, bh, 0.0, alphaG, lod, dimA.toFloat(), sungA.toFloat(), pp.toFloat(), 1f, spanX, span)
             return
         }
+        if (curFxm == 2) {
+            letters(key, w, wdW, x, ry, fpx, dimA, sungA, pp, fall, tx, ty, sc, alphaG, lod)
+            return
+        }
         val L = fpx * 0.07
         val e = sm(pp * 5) * fall
         val cyq = ty + sc * (ry - L * e)
@@ -439,6 +443,49 @@ class Scene(
             quad(g, cxq, cyq, bw, bh, 0.0, alphaG * 0.55 * e, lod, 1f, sungA.toFloat(), 0f, 0f, spanX, span)
         }
         quad(wt.tex, cxq, cyq, bw, bh, 0.0, alphaG, lod, dimA.toFloat(), sungA.toFloat(), pp.toFloat(), 1f, spanX, span)
+    }
+
+    private val measureCache = HashMap<Int, Paint>()
+
+    private fun mPaint(fpx: Double): Paint = measureCache.getOrPut(fpx.toFloat().toBits()) {
+        Paint(Paint.ANTI_ALIAS_FLAG).also { it.typeface = lyricFace; it.textSize = fpx.toFloat() }
+    }
+
+    /**
+     * Efek "Per huruf": tiap huruf punya tekstur sendiri dan naik berurutan mengikuti sapuan highlight.
+     * Posisi huruf dihitung dari lebar awalan dikurangi lebar huruf itu, jadi kerning antar huruf tetap sama
+     * dengan kata utuh (tidak ada huruf yang tiba-tiba menempel lalu lepas).
+     */
+    private fun letters(
+        key: Long, w: LWord, wdW: Double, x: Double, ry: Double, fpx: Double,
+        dimA: Double, sungA: Double, pp: Double, fall: Double,
+        tx: Double, ty: Double, sc: Double, alphaG: Double, lod: Float
+    ) {
+        val mp = mPaint(fpx)
+        val t = w.w
+        val L = fpx * 0.07
+        val f = 0.4
+        var idx = 0
+        var k = 0
+        while (idx < t.length) {
+            val end = idx + Character.charCount(t.codePointAt(idx))
+            val ch = t.substring(idx, end)
+            val wk = mp.measureText(ch).toDouble()
+            val xk = mp.measureText(t, 0, end).toDouble() - wk
+            val b = clamp01((pp * (1 + f) - (xk + wk / 2) / max(1.0, wdW)) / f)
+            val e = sm(b) * fall
+            val a = lerp(dimA, sungA, b).toFloat()
+            val lt = wordTex((1L shl 60) or (key shl 8) or (min(k, 254) + 1).toLong(), ch, fpx)
+            val cxq = tx + sc * (x + xk) - sc * lt.padX + sc * lt.bw / 2
+            val cyq = ty + sc * (ry - L * e)
+            if (P.glow && e > 0.003) {
+                val g = glowTex(lt, ch, fpx)
+                quad(g, cxq, cyq, sc * lt.bw, sc * lt.bh, 0.0, alphaG * 0.55 * e, lod, 1f, a, 0f, 0f, 0f, 1f)
+            }
+            quad(lt.tex, cxq, cyq, sc * lt.bw, sc * lt.bh, 0.0, alphaG, lod, 1f, a, 0f, 0f, 0f, 1f)
+            idx = end
+            k++
+        }
     }
 
     fun draw(ts: Double, frame: Long): State {
@@ -507,6 +554,7 @@ class Scene(
     private fun drawLyrics(ts: Double, st: State, lns: List<LLine>, n: Int) {
         val left = P.left
         val hs = P.hs
+        val ctr = hs >= 2   // 2 = Baris tengah (satu baris utuh), 3 = Tengah + sapuan kata
         val fxm = if (hs == 2) 0 else P.fx
         curFxm = fxm
         val lx = if (duet || left) lyCx - lyMaxW / 2 else lyCx
@@ -538,7 +586,7 @@ class Scene(
                 if (ts < w.t) break
                 var u = 1.0
                 if (w.d > 0.1) {
-                    if (hs == 2) {
+                    if (ctr) {
                         val x = clamp01((ts - w.t - min(0.3, 0.022 * max(0, i - j))) / (w.d * 1.57))
                         u = (1 - exp(-5.5 * x)) / (1 - exp(-5.5))
                     } else {
@@ -562,7 +610,7 @@ class Scene(
             val flat = hs == 2 || (P.flat && l.plain)
             var pf = 1.0
             var act = 0.0
-            if (hs == 2) {
+            if (ctr) {
                 val tn = if (i + 1 < n) TL.sw[i + 1].t else l.e + 0.05
                 val td = if (TL.dotAt.containsKey(i + 1)) min(tn, l.e + 0.3) else tn
                 act = min(sm((ts - TL.sw[i].t) / 0.3), if (ts < td) 1.0 else exp(-(ts - td) / 0.05))
@@ -573,7 +621,7 @@ class Scene(
             }
             val dk = abs(yc - CYA) / (H * 0.15)
             val blur = (1 - act) * min(if (hs == 1) 6.5 else 5.0, dk * (if (hs == 1) 1.9 else 1.5)) * H / 1080.0
-            val scl = if (hs == 2) 1.0 else 0.94 + 0.06 * act
+            val scl = if (ctr) 1.0 else 0.94 + 0.06 * act
             val alphaG = st.la * m * pf
             val lod = if (blur > 0.4) max(0.0, ln(blur * 1.6) / ln(2.0)).toFloat() else 0f
             val dn = clamp01(abs(yc - CYA) / (H * 0.5))
@@ -598,7 +646,7 @@ class Scene(
                     val b = bs[k]
                     if (o > 0.01) {
                         val by = hh + pe + o * bgGap + o * bm.bh / 2
-                        val bsc = if (hs == 2) 1.0 else 0.88 + 0.12 * o
+                        val bsc = if (ctr) 1.0 else 0.88 + 0.12 * o
                         val bflat = hs == 2 || (P.flat && b.plain)
                         val ty2 = yc + scl * by
                         val sc2 = scl * bsc
