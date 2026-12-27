@@ -79,7 +79,7 @@ private class PreviewRenderer : GLSurfaceView.Renderer {
                 val sp = SceneParams(
                     d.lines, d.t0, d.t1, c.gap, c.title, c.artist, c.flatLines,
                     c.vrpm / 60.0, c.vout, c.fin, c.hold, c.tsz, c.lsz, c.glow, c.hs,
-                    c.ending, c.left, c.fx, d.lyric, d.title, d.artist
+                    c.ending, c.left, c.fx, d.lyric, d.title, d.artist, c.vinylScale
                 )
                 scene = Scene(d.pw, d.ph, d.cover, d.vinyl, sp)
             }

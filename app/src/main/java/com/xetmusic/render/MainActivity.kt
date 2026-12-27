@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private lateinit var sSens: Slider
     private lateinit var sTail: Slider
     private lateinit var sRpm: Slider
+    private lateinit var sVsz: Slider
     private lateinit var sVout: Slider
     private lateinit var sLsz: Slider
     private lateinit var sTsz: Slider
@@ -318,6 +319,7 @@ class MainActivity : Activity() {
         cGl = choice("Glow kata aktif", listOf("Mati", "Nyala"))
         cFx = choice("Efek kata aktif", listOf("Mati", "Per kata (naik + kilau)", "Per huruf (naik berurutan)"), 1)
         sRpm = Slider("Putaran vinyl", 3.0, 45.0, 1.0, 18.0, "%.0f rpm")
+        sVsz = Slider("Ukuran vinyl (1.00 = sama dengan cover)", 0.6, 1.2, 0.02, 0.9, "%.2f")
         sVout = Slider("Lama vinyl keluar", 1.0, 10.0, 0.1, 4.0, "%.1f s")
         sLsz = Slider("Ukuran lirik", 0.6, 1.4, 0.02, 1.0, "%.2f")
         sTsz = Slider("Ukuran judul & artis", 0.4, 1.2, 0.02, 0.72, "%.2f")
@@ -502,6 +504,7 @@ class MainActivity : Activity() {
         c.glow = cGl.selectedItemPosition == 1
         c.fx = cFx.selectedItemPosition
         c.vrpm = sRpm.value
+        c.vinylScale = sVsz.value
         c.vout = sVout.value
         c.lsz = sLsz.value
         c.tsz = sTsz.value

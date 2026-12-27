@@ -29,7 +29,8 @@ class SceneParams(
     val title: String, val artist: String, val flat: Boolean, val rps: Double,
     val vout: Double, val fin: Double, val hold: Double, val tsz: Double, val lsz: Double,
     val glow: Boolean, val hs: Int, val en: Boolean, val left: Boolean, val fx: Int,
-    val lyricFace: Typeface? = null, val titleFace: Typeface? = null, val artistFace: Typeface? = null
+    val lyricFace: Typeface? = null, val titleFace: Typeface? = null, val artistFace: Typeface? = null,
+    val vinylScale: Double = 1.0
 )
 
 private class WPos(val i: Int, val x: Double, val w: Double)
@@ -62,6 +63,8 @@ class Scene(
     private var lyFont = 0.0
     private var lyTop = 0.0
     private val cx0 = W / 2.0
+    /** Ukuran piringan vinyl relatif terhadap cover (1.0 = sama besar dengan cover). */
+    private val vs: Double = if (P.vinylScale > 0) P.vinylScale.coerceIn(0.5, 1.3) else 1.0
     private val Sm: Double
 
     val TL: Timeline = Timeline.build(P)
@@ -171,8 +174,8 @@ class Scene(
     }
 
     private fun buildVinyl(vimg: Bitmap?, cover: Bitmap) {
-        val R = Sm / 2
-        val D = ceil(Sm).toInt() + 2
+        val R = Sm * vs / 2
+        val D = ceil(Sm * vs).toInt() + 2
         vinylSize = D
         val bmp = Bitmap.createBitmap(D, D, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -495,8 +498,8 @@ class Scene(
         val p = st.p
         val vo = st.vo
         val S = lerp(S0, S1, p)
-        val gw0 = S0 * (1 + 0.46 * vo)
-        val gw1 = S1 * (1 + 0.46 * vo)
+        val gw0 = S0 * (1 + 0.46 * vs * vo)
+        val gw1 = S1 * (1 + 0.46 * vs * vo)
         val xa = cx0 - gw0 / 2
         val xb = if (land) x1 else W / 2.0 - gw1 / 2
         val X = lerp(xa, xb, p)
@@ -511,7 +514,8 @@ class Scene(
 
         if (vo > 0.002) {
             val d = vinylSize * sc
-            quad(vinylTex, X + S * (0.5 + 0.46 * vo), CY, d, d, TL.ang(ts), 1.0)
+            // pusat vinyl bergeser sehingga bagian yang menonjol dari cover = 0.46 * ukuran vinyl (proporsional)
+            quad(vinylTex, X + S * (0.5 + (0.5 - 0.04 * vs) * vo), CY, d, d, TL.ang(ts), 1.0)
         }
         val cw = coverSize * sc
         quad(coverTex, X - coverMargin * sc + cw / 2, CY - S / 2 - coverMargin * sc + cw / 2, cw, cw, 0.0, 1.0)
