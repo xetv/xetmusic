@@ -98,6 +98,9 @@ class MainActivity : Activity() {
     private lateinit var sVout: Slider
     private lateinit var sLsz: Slider
     private lateinit var sTsz: Slider
+    private lateinit var cMq: Spinner
+    private lateinit var sMqSpd: Slider
+    private lateinit var sMqPause: Slider
     private lateinit var sFin: Slider
     private lateinit var sHold: Slider
 
@@ -323,6 +326,9 @@ class MainActivity : Activity() {
         sVout = Slider("Lama vinyl keluar", 1.0, 10.0, 0.1, 4.0, "%.1f s")
         sLsz = Slider("Ukuran lirik", 0.6, 1.4, 0.02, 1.0, "%.2f")
         sTsz = Slider("Ukuran judul & artis", 0.4, 1.2, 0.02, 0.72, "%.2f")
+        cMq = choice("Judul/artis lebih panjang dari cover", listOf("Marquee (berjalan, memudar di tepi)", "Biarkan (seperti dulu)"))
+        sMqSpd = Slider("Kecepatan marquee (x tinggi huruf per detik)", 0.5, 4.0, 0.1, 1.5, "%.1f")
+        sMqPause = Slider("Jeda marquee di awal dan akhir", 0.0, 5.0, 0.5, 2.0, "%.1f s")
         sFin = Slider("Fade in awal", 0.5, 8.0, 0.1, 3.0, "%.1f s")
         sHold = Slider("Tahan album di tengah", 0.0, 10.0, 0.5, 0.0, "%.1f s")
 
@@ -508,6 +514,9 @@ class MainActivity : Activity() {
         c.vout = sVout.value
         c.lsz = sLsz.value
         c.tsz = sTsz.value
+        c.marquee = cMq.selectedItemPosition == 0
+        c.mqSpeed = sMqSpd.value
+        c.mqPause = sMqPause.value
         c.fin = sFin.value
         c.hold = sHold.value
         c.fontLyric = fontLyric

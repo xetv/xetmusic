@@ -70,6 +70,9 @@ class RenderConfig {
     var lsz = 1.0
     var tsz = 0.72
     var vinylScale = 1.0
+    var marquee = true
+    var mqSpeed = 1.5
+    var mqPause = 2.0
     var bgScale = 4        // latar dirender di 1/bgScale resolusi, lalu di-upscale + dither penuh
     var codecPref = 0      // 0 otomatis, 1 H.264, 2 HEVC
     var force = true       // coba encoder walau di atas batas fps resmi
@@ -819,7 +822,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     cfg.vrpm / 60.0, cfg.vout, cfg.fin, cfg.hold, cfg.tsz, cfg.lsz, cfg.glow, cfg.hs,
                     cfg.ending, cfg.left, cfg.fx,
                     loadFont(cfg.fontLyric, "l"), loadFont(cfg.fontTitle, "t"), loadFont(cfg.fontArtist, "a"),
-                    cfg.vinylScale
+                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause
                 )
                 scene = Scene(W, H, cover, vinyl, sp)
             }

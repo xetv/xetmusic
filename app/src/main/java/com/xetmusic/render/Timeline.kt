@@ -33,6 +33,14 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
     val sw = ArrayList<Sw>()
     val dots = ArrayList<Dot>()
     val dotAt = HashMap<Int, Dot>()
+    /** Saat judul muncul kembali (awal video, sesudah jeda instrumen); dipakai untuk memulai ulang marquee judul. */
+    val resets = ArrayList<Double>()
+
+    fun resetBefore(ts: Double): Double {
+        var r = t0
+        for (x in resets) if (x <= ts && x > r) r = x
+        return r
+    }
     var fi = 1.5
     var fo = 1.6
     private var cum = DoubleArray(3)
@@ -164,6 +172,8 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                                 s.a = me; s.b = ns; s.fo = fo; s.sl = sl; s.sb = sb; s.ld = ld; s.tb = tb
                                 s.t2 = me + fo; s.t3 = me + fo + sl; s.t5 = t6 - sb; s.t6 = t6
                                 tl.segs.add(s)
+                                tl.resets.add(s.t3)
+                                tl.resets.add(s.t6)
                                 tl.sw[i] = Sw(me + fo + 0.05, 0.01)
                             } else if (ns - me >= 3) {
                                 tl.dots.add(Dot(me + 0.3, ns, i, 1.0))
@@ -180,6 +190,7 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                                 hs.a = me; hs.b = oa; hs.fo = FO; hs.sl = SL; hs.tb = TB
                                 hs.t2 = me + FO; hs.t3 = me + FO + SL
                                 tl.segs.add(hs)
+                                tl.resets.add(hs.t3)
                                 val os = Seg(2)
                                 os.h = true; os.a = oa; os.b = T1
                                 if (P.en) {
