@@ -160,6 +160,7 @@ uniform float uLod;
 uniform vec4 uP;
 uniform vec2 uSpan;
 uniform vec4 uClip;
+uniform float uClipOn;
 in vec2 vUv;
 out vec4 fragColor;
 void main() {
@@ -181,9 +182,10 @@ void main() {
         }
     }
     fragColor = t * (a * uMul);
-    if (uClip.w > 0.5) {
+    if (uClipOn > 0.5) {
         float fx = gl_FragCoord.x;
-        float m = smoothstep(uClip.x, uClip.x + uClip.z, fx) * (1.0 - smoothstep(uClip.y - uClip.z, uClip.y, fx));
+        float m = 1.0 - smoothstep(uClip.y - uClip.w, uClip.y, fx);
+        if (uClip.z > 0.0) m *= smoothstep(uClip.x, uClip.x + uClip.z, fx);
         fragColor *= m;
     }
 }

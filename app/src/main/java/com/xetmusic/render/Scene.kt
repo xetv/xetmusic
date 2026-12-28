@@ -85,6 +85,7 @@ class Scene(
     private val uP = GLES30.glGetUniformLocation(prog, "uP")
     private val uSpan = GLES30.glGetUniformLocation(prog, "uSpan")
     private val uClip = GLES30.glGetUniformLocation(prog, "uClip")
+    private val uClipOn = GLES30.glGetUniformLocation(prog, "uClipOn")
     private val solid = Gl.program(Shaders.FULLSCREEN_VS, Shaders.SOLID_FS)
     private val uC = GLES30.glGetUniformLocation(solid, "uC")
 
@@ -392,14 +393,16 @@ class Scene(
         GLES30.glUniform1f(uLod, lod)
         GLES30.glUniform4f(uP, dim, sung, pp, mode)
         GLES30.glUniform2f(uSpan, spanX, spanW)
-        GLES30.glUniform4f(uClip, clipX0, clipX1, clipFade, if (clipOn) 1f else 0f)
+        GLES30.glUniform4f(uClip, clipX0, clipX1, clipFadeL, clipFadeR)
+        GLES30.glUniform1f(uClipOn, if (clipOn) 1f else 0f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 
     private var clipOn = false
     private var clipX0 = 0f
     private var clipX1 = 0f
-    private var clipFade = 0f
+    private var clipFadeL = 0f
+    private var clipFadeR = 0f
 
     /**
      * Satu baris teks (judul/artis), dipusatkan di tengah gabungan cover + vinyl (hanya cover bila vinyl belum keluar).
@@ -413,8 +416,9 @@ class Scene(
         cy: Double, alpha: Double, fontPx: Double, ts: Double
     ) {
         val tw = t.tw * sc
-        val inset = 0.04 * S
-        val vis = S - 2 * inset
+        val startIn = 0.015 * S   // jarak awal teks dari tepi kiri: sama dengan teks statis (sejajar dengan artis)
+        val fadeW = 0.04 * S
+        val vis = S - startIn - fadeW
         if (P.marquee && tw > vis) {
             // jendela selebar cover, berpusat di titik tengah yang sama dengan teks statis
             val wl = if (land) lerp(cx0 - S / 2, xb, p) else cx0 - S / 2
@@ -430,8 +434,10 @@ class Scene(
             clipOn = true
             clipX0 = wl.toFloat()
             clipX1 = (wl + S).toFloat()
-            clipFade = (inset * 0.95).toFloat()
-            val l1 = wl + inset - off
+            // tepi kiri baru memudar setelah teks mulai bergeser; saat diam teks tetap penuh dan sejajar
+            clipFadeL = (fadeW * clamp01(off / (0.03 * S))).toFloat()
+            clipFadeR = fadeW.toFloat()
+            val l1 = wl + startIn - off
             quad(t.tex, l1 - t.padX * sc + sc * t.bw / 2, cy, sc * t.bw, sc * t.bh, 0.0, st.ta * alpha)
             val l2 = l1 + dist
             if (l2 < wl + S) {
