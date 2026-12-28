@@ -396,14 +396,14 @@ class Scene(
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    private var xa0 = 0.0
     private var clipOn = false
     private var clipX0 = 0f
     private var clipX1 = 0f
     private var clipFade = 0f
 
     /**
-     * Satu baris teks (judul/artis), selalu dipusatkan di bawah cover. Teks yang lebih lebar dari cover berjalan
+     * Satu baris teks (judul/artis), dipusatkan di tengah gabungan cover + vinyl (hanya cover bila vinyl belum keluar).
+     * Teks yang lebih lebar dari cover berjalan
      * seperti marquee pemutar musik: berhenti sejenak di awal, lalu terus ke kiri (tanpa mundur) sementara salinan
      * kedua masuk dari kanan; saat salinan kedua tiba di posisi awal, siklus mengulang mulus. Tepi memudar.
      * Kecepatan, jeda, dan jarak antar-salinan proporsional terhadap ukuran huruf, jadi sama di 1080p maupun 4K.
@@ -416,6 +416,8 @@ class Scene(
         val inset = 0.04 * S
         val vis = S - 2 * inset
         if (P.marquee && tw > vis) {
+            // jendela selebar cover, berpusat di titik tengah yang sama dengan teks statis
+            val wl = if (land) lerp(cx0 - S / 2, xb, p) else cx0 - S / 2
             val gap = 2.5 * fontPx
             val dist = tw + gap
             val spd = max(0.2, P.marqueeSpeed) * fontPx
@@ -426,19 +428,18 @@ class Scene(
             val f = if (u < pause) 0.0 else (u - pause) / travel
             val off = dist * (0.5 * f + 0.5 * sm(f))
             clipOn = true
-            clipX0 = X.toFloat()
-            clipX1 = (X + S).toFloat()
+            clipX0 = wl.toFloat()
+            clipX1 = (wl + S).toFloat()
             clipFade = (inset * 0.95).toFloat()
-            val l1 = X + inset - off
+            val l1 = wl + inset - off
             quad(t.tex, l1 - t.padX * sc + sc * t.bw / 2, cy, sc * t.bw, sc * t.bh, 0.0, st.ta * alpha)
             val l2 = l1 + dist
-            if (l2 < X + S) {
+            if (l2 < wl + S) {
                 quad(t.tex, l2 - t.padX * sc + sc * t.bw / 2, cy, sc * t.bw, sc * t.bh, 0.0, st.ta * alpha)
             }
             clipOn = false
         } else {
-            // tepat di tengah cover (bukan tengah layar), supaya tetap pas saat vinyl keluar
-            val xl = if (land) lerp(xa0 + S / 2 - tw / 2, xb + 0.015 * S, p) else X + S / 2 - tw / 2
+            val xl = lerp(cx0 - tw / 2, if (land) xb + 0.015 * S else W / 2 - tw / 2, p)
             quad(t.tex, xl - t.padX * sc + sc * t.bw / 2, cy, sc * t.bw, sc * t.bh, 0.0, st.ta * alpha)
         }
     }
@@ -577,7 +578,6 @@ class Scene(
             val af = 0.075 * S * zz
             val ty = bottom + 0.062 * S + tf * 0.85
             val ay = ty + tf * 0.5 + af * 0.5 + tf * 0.16
-            xa0 = xa
             val tt = titleTex
             if (tt != null) textLine(tt, st, p, X, S, sc, xb, ty, 0.96, tf, ts)
             val at = artistTex
