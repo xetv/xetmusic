@@ -7,13 +7,17 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.media.MediaPlayer
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -185,8 +189,19 @@ private fun loadFontFile(ctx: Context, uri: Uri?, tag: String): Typeface? {
 }
 
 /** Panel preview: tampilan GL kecil + play/pause + penggeser waktu + audio. Tidak dipakai saat render berjalan. */
-class PreviewController(private val act: Activity, private val buildConfig: () -> RenderConfig?) {
+class PreviewController(
+    private val act: Activity,
+    private val buildConfig: () -> RenderConfig?,
+    private val quality: () -> Int
+) {
     val panel = LinearLayout(act)
+    private val row = LinearLayout(act)
+    private val btnFs = Button(act)
+    private val fsRoot = FrameLayout(act)
+    private var fullscreen = false
+    private var inlineLp: FrameLayout.LayoutParams? = null
+    val isFullscreen: Boolean get() = fullscreen
+    private val hideCtl = Runnable { if (fullscreen) row.visibility = View.GONE }
     private val box = FrameLayout(act)
     private val view = PreviewView(act)
     private val btnPlay = Button(act)
@@ -240,13 +255,15 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
         box.addView(view, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
         panel.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
 
-        val row = LinearLayout(act)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
         btnPlay.text = "▶"
         btnPlay.minWidth = 0
         btnPlay.minimumWidth = 0
-        btnPlay.setOnClickListener { if (playing) pause() else play() }
+        btnPlay.setOnClickListener {
+            if (playing) pause() else play()
+            showControls()
+        }
         val btnRef = Button(act)
         btnRef.text = "⟳"
         btnRef.minWidth = 0
@@ -257,8 +274,16 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
         row.addView(btnPlay)
         row.addView(seek, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(timeTv)
+        btnFs.text = "⛶"
+        btnFs.minWidth = 0
+        btnFs.minimumWidth = 0
+        btnFs.setOnClickListener { if (fullscreen) exitFullscreen() else enterFullscreen() }
         row.addView(btnRef)
+        row.addView(btnFs)
         panel.addView(row)
+        fsRoot.setBackgroundColor(Color.BLACK)
+        fsRoot.setOnClickListener { if (row.visibility == View.VISIBLE) row.visibility = View.GONE else showControls() }
+        fsRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitFs() }
         infoTv.setPadding(16, 0, 16, 8)
         infoTv.textSize = 12f
         panel.addView(infoTv)
@@ -270,8 +295,15 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
                 if (fromUser) seekTo(d.t0 + p / 10.0)
             }
 
-            override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
-            override fun onStopTrackingTouch(s: SeekBar?) { dragging = false }
+            override fun onStartTrackingTouch(s: SeekBar?) {
+                dragging = true
+                handler.removeCallbacks(hideCtl)
+            }
+
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                dragging = false
+                showControls()
+            }
         })
         view.setTimeProvider { tick() }
     }
@@ -310,10 +342,11 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
         handler.removeCallbacks(refreshRun)
         val cfg = buildConfig() ?: return
         val myGen = ++gen
+        val q = quality()
         infoTv.text = "Menyiapkan preview…"
         exec.execute {
             try {
-                val d = prepare(cfg)
+                val d = prepare(cfg, q)
                 act.runOnUiThread { if (myGen == gen && active) applyData(d) }
             } catch (t: Throwable) {
                 act.runOnUiThread { infoTv.text = "Preview gagal: " + (t.message ?: t.javaClass.simpleName) }
@@ -321,7 +354,7 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
         }
     }
 
-    private fun prepare(cfg: RenderConfig): PreviewData {
+    private fun prepare(cfg: RenderConfig, q: Int): PreviewData {
         if (coverKey != cfg.cover || coverBmp == null) {
             coverBmp = decodeBmp(act, cfg.cover, 700)
             coverKey = cfg.cover
@@ -366,9 +399,10 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
             ph += (1.0 / 60.0) * (1 + (a[0] * 0.5 + a[1] * 0.3 + a[2] * 0.2) * 3)
             tab[k] = ph
         }
-        var pw = 960
-        var ph2 = 540
-        if (cfg.ratio == 1) { pw = 540; ph2 = 960 } else if (cfg.ratio == 2) { pw = 540; ph2 = 540 }
+        val longSide = (Math.round(q * 16.0 / 9.0 / 2.0) * 2).toInt()
+        var pw = longSide
+        var ph2 = q
+        if (cfg.ratio == 1) { pw = q; ph2 = longSide } else if (cfg.ratio == 2) { pw = q; ph2 = q }
         return PreviewData(
             cfg, cover, vinylBmp, colors, lines, f, tab, t0, t1, pw, ph2,
             loadFontFile(act, cfg.fontLyric, "l"), loadFontFile(act, cfg.fontTitle, "t"), loadFontFile(act, cfg.fontArtist, "a")
@@ -378,17 +412,7 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
     private fun applyData(d: PreviewData) {
         val keepT = if (data != null) curT() else d.t0
         data = d
-        val dm = act.resources.displayMetrics
-        val maxH = (dm.heightPixels * 0.36).toInt()
-        val aspect = d.pw.toDouble() / d.ph
-        var w = dm.widthPixels
-        var h = (w / aspect).toInt()
-        if (h > maxH) {
-            h = maxH
-            w = (h * aspect).toInt()
-        }
-        box.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
-        view.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        applyInlineLayout(d)
         seek.max = (d.cfg.dur * 10).toInt()
 
         setupAudio(d.cfg.audio)
@@ -402,7 +426,115 @@ class PreviewController(private val act: Activity, private val buildConfig: () -
             try { mp?.start() } catch (ignored: Exception) {}
         }
         view.load(d)
+        if (fullscreen) fitFs()
         infoTv.text = "Preview ${d.pw}x${d.ph} · bukan hasil akhir (resolusi kecil)"
+    }
+
+    /** Ukuran preview di panel (mengandaikan layar tegak, supaya benar juga setelah keluar dari layar penuh). */
+    private fun applyInlineLayout(d: PreviewData) {
+        val dm = act.resources.displayMetrics
+        val sw = min(dm.widthPixels, dm.heightPixels)
+        val sh = max(dm.widthPixels, dm.heightPixels)
+        val maxH = (sh * 0.36).toInt()
+        val aspect = d.pw.toDouble() / d.ph
+        var w = sw
+        var h = (w / aspect).toInt()
+        if (h > maxH) {
+            h = maxH
+            w = (h * aspect).toInt()
+        }
+        box.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
+        val lp = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        inlineLp = lp
+        if (!fullscreen) view.layoutParams = lp
+    }
+
+    private fun showControls() {
+        row.visibility = View.VISIBLE
+        handler.removeCallbacks(hideCtl)
+        if (fullscreen && !dragging) handler.postDelayed(hideCtl, 3500)
+    }
+
+    /** Muat preview pas ke layar dengan rasio yang sama (bar hitam di sisa area). */
+    private fun fitFs() {
+        if (!fullscreen) return
+        val d = data ?: return
+        val w = fsRoot.width
+        val h = fsRoot.height
+        if (w <= 0 || h <= 0) return
+        val aspect = d.pw.toDouble() / d.ph
+        var vw = w
+        var vh = (w / aspect).toInt()
+        if (vh > h) {
+            vh = h
+            vw = (h * aspect).toInt()
+        }
+        val cur = view.layoutParams
+        if (cur == null || cur.width != vw || cur.height != vh) {
+            view.layoutParams = FrameLayout.LayoutParams(vw, vh, Gravity.CENTER)
+        }
+    }
+
+    private fun hideSystemBars(hide: Boolean) {
+        val w = act.window
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(!hide)
+            val c = w.insetsController ?: return
+            if (hide) {
+                c.hide(WindowInsets.Type.systemBars())
+                c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                c.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            w.decorView.systemUiVisibility = if (hide) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            } else {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
+    }
+
+    fun enterFullscreen() {
+        val d = data ?: return
+        if (fullscreen) return
+        fullscreen = true
+        (view.parent as? ViewGroup)?.removeView(view)
+        (row.parent as? ViewGroup)?.removeView(row)
+        fsRoot.addView(view, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        row.setBackgroundColor(0xAA000000.toInt())
+        fsRoot.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        val content = act.findViewById<ViewGroup>(android.R.id.content)
+        content.addView(fsRoot, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        btnFs.text = "✕"
+        act.requestedOrientation = if (d.pw >= d.ph) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        hideSystemBars(true)
+        view.holder.setFixedSize(d.pw, d.ph)
+        showControls()
+        fsRoot.post { fitFs() }
+    }
+
+    fun exitFullscreen() {
+        if (!fullscreen) return
+        fullscreen = false
+        handler.removeCallbacks(hideCtl)
+        fsRoot.removeView(view)
+        fsRoot.removeView(row)
+        (fsRoot.parent as? ViewGroup)?.removeView(fsRoot)
+        row.setBackgroundColor(Color.TRANSPARENT)
+        row.visibility = View.VISIBLE
+        val d = data
+        if (d != null) applyInlineLayout(d)
+        box.addView(view, inlineLp ?: FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        panel.addView(row, 1)
+        btnFs.text = "⛶"
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        hideSystemBars(false)
+        if (d != null) view.holder.setFixedSize(d.pw, d.ph)
+        view.requestRender()
     }
 
     private fun setupAudio(uri: Uri?) {

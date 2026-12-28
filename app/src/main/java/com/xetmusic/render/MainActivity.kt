@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private var fontTitle: Uri? = null
     private var fontArtist: Uri? = null
     private lateinit var lockSwitch: Switch
+    private lateinit var cPvQ: Spinner
     private lateinit var preview: PreviewController
     private lateinit var fontInfo: TextView
     private var audioDur = 0.0
@@ -142,6 +143,9 @@ class MainActivity : Activity() {
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
 
+    private fun previewQuality(): Int =
+        if (::cPvQ.isInitialized) intArrayOf(540, 720, 1080)[cPvQ.selectedItemPosition] else 540
+
     private fun settingChanged() {
         if (::preview.isInitialized) preview.scheduleRefresh()
     }
@@ -212,7 +216,7 @@ class MainActivity : Activity() {
         lockSwitch.text = "Kunci pengaturan (aman saat scroll)"
         lockSwitch.isChecked = true
         lockSwitch.setPadding(dp(16), dp(12), dp(16), dp(12))
-        preview = PreviewController(this) { buildConfig() }
+        preview = PreviewController(this, { buildConfig() }, { previewQuality() })
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
@@ -280,6 +284,7 @@ class MainActivity : Activity() {
         label("Hasil", true)
         cFull = choice("Hasil video", listOf("Latar saja", "Video lengkap (cover, vinyl, judul, lirik)"), 1)
         cRatio = choice("Rasio", listOf("16:9", "9:16", "1:1"))
+        cPvQ = choice("Kualitas preview (layar penuh ikut)", listOf("540p (ringan)", "720p (setajam layar HP 720)", "1080p (paling tajam)"), 1)
         cRes = choice("Resolusi", listOf("1080p", "2K", "4K"), 2)
         cFps = choice("FPS", listOf("24", "30", "60"), 2)
         cCodec = choice("Codec", listOf("Otomatis (H.264, lalu HEVC)", "H.264", "HEVC (H.265)"))
@@ -405,6 +410,11 @@ class MainActivity : Activity() {
             }
             handler.postDelayed(this, 500)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (::preview.isInitialized && preview.isFullscreen) preview.exitFullscreen() else super.onBackPressed()
     }
 
     override fun onPause() {
