@@ -31,7 +31,8 @@ class SceneParams(
     val glow: Boolean, val hs: Int, val en: Boolean, val left: Boolean, val fx: Int,
     val lyricFace: Typeface? = null, val titleFace: Typeface? = null, val artistFace: Typeface? = null,
     val vinylScale: Double = 1.0,
-    val marquee: Boolean = true, val marqueeSpeed: Double = 1.5, val marqueePause: Double = 2.0
+    val marquee: Boolean = true, val marqueeSpeed: Double = 1.5, val marqueePause: Double = 2.0,
+    val bgAlways: Boolean = false
 )
 
 private class WPos(val i: Int, val x: Double, val w: Double)
@@ -619,7 +620,8 @@ class Scene(
             if (bs != null) {
                 for (k in bs.indices) {
                     val b = bs[k]
-                    val o = sm((ts - (b.s - 0.15)) / 0.3) * (1 - sm((ts - (b.e + 0.08)) / 0.3))
+                    // bgAlways: backvokal tampil terus bersama baris induknya (ruangnya selalu tersedia, tanpa lompatan)
+                    val o = if (P.bgAlways) 1.0 else sm((ts - (b.s - 0.15)) / 0.3) * (1 - sm((ts - (b.e + 0.08)) / 0.3))
                     bo[i][k] = o
                     ext += o * (bgGap + bgL[i][k].bh)
                 }
@@ -704,13 +706,16 @@ class Scene(
                         val ty2 = yc + scl * by
                         val sc2 = scl * bsc
                         val ag = st.la * m * o * pf
+                        // mode selalu tampil: terang mengikuti baris induk (redup bila jauh dari fokus), sedikit lebih redup dari vokal utama
+                        val bgDim = if (P.bgAlways) dimL * 0.9 else 0.42
+                        val bgSung = if (P.bgAlways) sA * 0.88 else 0.88
                         for (r in bm.rows.indices) {
                             val row = bm.rows[r]
                             val ry = (r + 0.5 - bm.rows.size / 2.0) * bgLh
                             val rx = rowX(l.side, row.w, left)
                             for (wd in row.ws) {
                                 val key = (i.toLong() * 16 + (k + 1)) * 4096 + wd.i
-                                word(key, b.words[wd.i], wd.w, rx + wd.x, ry, bgF, 0.42, 0.88, bflat, lx, ty2, sc2, ag, lod)
+                                word(key, b.words[wd.i], wd.w, rx + wd.x, ry, bgF, bgDim, bgSung, bflat, lx, ty2, sc2, ag, lod)
                             }
                         }
                     }

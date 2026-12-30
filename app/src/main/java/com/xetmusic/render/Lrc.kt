@@ -45,6 +45,7 @@ object Lrc {
     private class Item(val t: Double, val text: String)
 
     fun parse(txt: String): List<LLine> {
+        if (Ttml.looksLikeTtml(txt)) return Ttml.parse(txt)
         val tmp = ArrayList<Tmp>()
         for (raw in txt.split(Regex("\\r?\\n"))) {
             val line = raw.trim()

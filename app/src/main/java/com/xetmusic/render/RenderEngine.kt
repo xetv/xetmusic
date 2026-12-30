@@ -58,6 +58,7 @@ class RenderConfig {
     var gap = 6.0
     var flatLines = true   // true = highlight per baris, false = per kata (perkiraan)
     var bgv = true
+    var bgAlways = false
     var ending = false
     var hs = 0
     var left = false
@@ -822,7 +823,7 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     cfg.vrpm / 60.0, cfg.vout, cfg.fin, cfg.hold, cfg.tsz, cfg.lsz, cfg.glow, cfg.hs,
                     cfg.ending, cfg.left, cfg.fx,
                     loadFont(cfg.fontLyric, "l"), loadFont(cfg.fontTitle, "t"), loadFont(cfg.fontArtist, "a"),
-                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause
+                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause, cfg.bgAlways
                 )
                 scene = Scene(W, H, cover, vinyl, sp)
             }

@@ -265,8 +265,8 @@ class MainActivity : Activity() {
         coverInfo = label("Belum dipilih")
         button("Pilih lagu (MP3/WAV/M4A/OGG)") { pick("audio/*", 2) }
         audioInfo = label("Belum ada lagu")
-        button("Pilih lirik (.lrc)") { pick("*/*", 3) }
-        lrcInfo = label("Belum ada lirik. Mendukung LRC biasa dan per kata.")
+        button("Pilih lirik (.lrc atau .ttml)") { pick("*/*", 3) }
+        lrcInfo = label("Belum ada lirik. Mendukung LRC (biasa/per kata) dan TTML (kata, penyanyi, backvokal).")
         button("Gambar vinyl kustom (opsional)") { pick("image/*", 4) }
         vinylInfo = label("Bawaan")
         label("Font kustom (opsional, .ttf / .otf)", true)
@@ -319,7 +319,7 @@ class MainActivity : Activity() {
         label("Jeda minimal untuk animasi ke tengah (detik)")
         etGap = edit("6", "6", true)
         cPl = choice("Highlight LRC biasa", listOf("Per baris", "Per kata (perkiraan)"))
-        cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil)", "Baris biasa"))
+        cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil, muncul saat dinyanyikan)", "Baris biasa", "Terpisah (kecil, selalu tampil)"))
         cEn = choice("Ending video", listOf("Bersamaan", "Berurutan (kebalikan intro)"))
         sTail = Slider("Ekor tambahan (Ending berurutan, sampai akhir lagu)", 0.0, 15.0, 1.0, 5.0, "%.0f s")
         cHs = choice("Gaya highlight lirik", listOf("Sapuan kata", "Fokus atas", "Baris tengah", "Tengah + sapuan kata"))
@@ -514,7 +514,8 @@ class MainActivity : Activity() {
         c.off = num(etOff, 0.0)
         c.gap = num(etGap, 6.0)
         c.flatLines = cPl.selectedItemPosition == 0
-        c.bgv = cBgv.selectedItemPosition == 0
+        c.bgv = cBgv.selectedItemPosition != 1
+        c.bgAlways = cBgv.selectedItemPosition == 2
         c.hs = cHs.selectedItemPosition
         c.left = cAl.selectedItemPosition == 1
         c.glow = cGl.selectedItemPosition == 1
