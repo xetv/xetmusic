@@ -32,7 +32,9 @@ class SceneParams(
     val lyricFace: Typeface? = null, val titleFace: Typeface? = null, val artistFace: Typeface? = null,
     val vinylScale: Double = 1.0,
     val marquee: Boolean = true, val marqueeSpeed: Double = 1.5, val marqueePause: Double = 2.0,
-    val bgAlways: Boolean = false
+    val bgAlways: Boolean = false,
+    /** Titik tiga penanda jeda instrumen. */
+    val dots: Boolean = true
 )
 
 private class WPos(val i: Int, val x: Double, val w: Double)
@@ -111,6 +113,8 @@ class Scene(
     private val bgL = ArrayList<List<BgLay>>()
     private val bo = ArrayList<DoubleArray>()
     private val bgTot = ArrayList<Double>()
+    private val romL = ArrayList<BgLay?>()
+    private var romGap = 0.0
     private val cs: DoubleArray
     private val dhArr: DoubleArray
     private val wordCache = HashMap<Long, WordTex>()
@@ -310,13 +314,16 @@ class Scene(
         val sp = lp.measureText(" ").toDouble()
         lp.textSize = bF.toFloat()
         val bsp = lp.measureText(" ").toDouble()
-        lh = F * 1.26; gp = F * 0.7; bgF = bF; bgLh = bF * 1.26; bgGap = F * 0.16
+        lh = F * 1.26; gp = F * 0.7; bgF = bF; bgLh = bF * 1.26; bgGap = F * 0.16; romGap = F * 0.06
         for (ln0 in P.lines) {
             lp.textSize = F.toFloat()
             val r = wrap(ln0.words, lp, sp)
             rows.add(r)
-            mh.add(r.size * lh)
             lp.textSize = bF.toFloat()
+            // baris kecil (latin atau aksara asli) di bawah baris utama, tingginya ikut dihitung dalam blok baris utama
+            val rom = ln0.roman?.let { val rr = wrap(it.words, lp, bsp); BgLay(rr, rr.size * bgLh) }
+            romL.add(rom)
+            mh.add(r.size * lh + if (rom != null) romGap + rom.bh else 0.0)
             val bl = ArrayList<BgLay>()
             val bs = ln0.bgs
             if (bs != null) for (b in bs) {
@@ -685,11 +692,25 @@ class Scene(
             val dimL = lerp(base, 0.4, act)
             for (r in rws.indices) {
                 val row = rws[r]
-                val ry = (r + 0.5 - rws.size / 2.0) * lh
+                val ry = -hh + (r + 0.5) * lh
                 val rx = rowX(l.side, row.w, left)
                 for (wd in row.ws) {
                     val key = (i.toLong() * 16 + 0) * 4096 + wd.i
                     word(key, l.words[wd.i], wd.w, rx + wd.x, ry, lyFont, dimL, sA, flat, lx, yc, scl, alphaG, lod)
+                }
+            }
+            val rom = romL[i]
+            val romLine = l.roman
+            if (rom != null && romLine != null) {
+                for (r in rom.rows.indices) {
+                    val row = rom.rows[r]
+                    val ry = -hh + rws.size * lh + romGap + (r + 0.5) * bgLh
+                    val rx = rowX(l.side, row.w, left)
+                    for (wd in row.ws) {
+                        // slot 15 pada kunci cache dipakai khusus romanisasi
+                        val key = (i.toLong() * 16 + 15) * 4096 + wd.i
+                        word(key, romLine.words[wd.i], wd.w, rx + wd.x, ry, bgF, dimL, sA * 0.9, flat, lx, yc, scl, alphaG, lod)
+                    }
                 }
             }
             val bs = l.bgs

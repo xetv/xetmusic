@@ -15,6 +15,8 @@ class LLine(
 ) {
     /** 0 = kiri/umum, 1 = kanan (penyanyi kedua), 2 = tengah (bersama). */
     var side = 0
+    /** Bacaan latin (transliterasi) baris ini dari TTML, lengkap dengan waktunya; null bila tidak ada. */
+    var roman: LLine? = null
 }
 
 /** Port dari parseLRC / shiftLines di versi web: LRC biasa dan LRC per kata (<mm:ss.xx>). */
@@ -147,12 +149,20 @@ object Lrc {
     }
 
     /** Geser waktu; bila grp, baris dalam kurung menjadi backvokal yang menempel pada baris utama sebelumnya. */
-    fun shift(src: List<LLine>, off: Double, grp: Boolean): List<LLine> {
+    fun shift(src: List<LLine>, off: Double, grp: Boolean, roman: Int = 0): List<LLine> {
+        // roman: 0 = aksara asli, 1 = romanisasi menggantikan aksara asli, 2 = aksara asli + latin kecil, 3 = latin + aksara asli kecil
         val out = ArrayList<LLine>()
         for (l in src) {
-            val ws = l.words.map { LWord(it.w, it.s + off, it.e + off) }
+            val rm = l.roman
+            val base = if ((roman == 1 || roman == 3) && rm != null) rm.words else l.words
+            val ws = base.map { LWord(it.w, it.s + off, it.e + off) }
             val t = LLine(l.s + off, l.e + off, l.plain, false, ws)
             t.side = l.side
+            // baris kecil di bawah: latin (mode 2) atau aksara asli (mode 3)
+            val small = if (roman == 2) rm else if (roman == 3 && rm != null) l else null
+            if (small != null) {
+                t.roman = LLine(small.s + off, small.e + off, false, false, small.words.map { LWord(it.w, it.s + off, it.e + off) })
+            }
             if (grp && l.isBg && out.isNotEmpty()) {
                 ws[0].w = ws[0].w.replace(Regex("^\\("), "")
                 ws[ws.size - 1].w = ws[ws.size - 1].w.replace(Regex("\\)$"), "")

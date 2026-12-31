@@ -59,6 +59,8 @@ class RenderConfig {
     var flatLines = true   // true = highlight per baris, false = per kata (perkiraan)
     var bgv = true
     var bgAlways = false
+    var roman = 0          // TTML: 0 = aksara asli, 1 = romanisasi saja, 2 = asli + latin kecil, 3 = latin + asli kecil
+    var dots = true        // titik tiga saat jeda instrumen
     var ending = false
     var hs = 0
     var left = false
@@ -817,13 +819,13 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
 
             val bg = Background(W, H, if (cfg.bgScale < 1) 1 else cfg.bgScale)
             if (cfg.full) {
-                val lines = Lrc.shift(Lrc.parse(cfg.lrc), cfg.off, cfg.bgv)
+                val lines = Lrc.shift(Lrc.parse(cfg.lrc), cfg.off, cfg.bgv, cfg.roman)
                 val sp = SceneParams(
                     lines, cfg.start, cfg.start + cfg.dur, cfg.gap, cfg.title, cfg.artist, cfg.flatLines,
                     cfg.vrpm / 60.0, cfg.vout, cfg.fin, cfg.hold, cfg.tsz, cfg.lsz, cfg.glow, cfg.hs,
                     cfg.ending, cfg.left, cfg.fx,
                     loadFont(cfg.fontLyric, "l"), loadFont(cfg.fontTitle, "t"), loadFont(cfg.fontArtist, "a"),
-                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause, cfg.bgAlways
+                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause, cfg.bgAlways, cfg.dots
                 )
                 scene = Scene(W, H, cover, vinyl, sp)
             }

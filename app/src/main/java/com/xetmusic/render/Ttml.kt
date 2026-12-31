@@ -132,6 +132,26 @@ object Ttml {
         return out
     }
 
+    private fun toLine(b: Builder): LLine? {
+        val w = toWords(b)
+        return if (w.isEmpty()) null else LLine(w[0].s, w.maxOf { it.e }, false, false, w)
+    }
+
+    /** Transliterasi di <iTunesMetadata>: <text for="L12">, dicocokkan dengan itunes:key pada <p>. Utamakan huruf Latin. */
+    private fun transliterations(doc: org.w3c.dom.Document): Map<String, Element> {
+        val all = doc.getElementsByTagName("transliteration")
+        val list = (0 until all.length).map { all.item(it) as Element }
+        val pick = list.firstOrNull { it.getAttribute("xml:lang").contains("Latn", true) }
+            ?: list.firstOrNull() ?: return emptyMap()
+        val texts = pick.getElementsByTagName("text")
+        val out = HashMap<String, Element>()
+        for (i in 0 until texts.length) {
+            val t = texts.item(i) as Element
+            out[t.getAttribute("for")] = t
+        }
+        return out
+    }
+
     fun parse(text: String): List<LLine> {
         val doc = try {
             val f = DocumentBuilderFactory.newInstance()
@@ -164,6 +184,7 @@ object Ttml {
             return if (n >= 1000) 2 else if (n >= 1) (n - 1) % 2 else 0
         }
 
+        val romans = transliterations(doc)
         val groups = ArrayList<List<LLine>>()
         val ps = doc.getElementsByTagName("p")
         for (i in 0 until ps.length) {
@@ -175,17 +196,22 @@ object Ttml {
             val lineLevel = !hasChildElements(p)
             val mw = toWords(main)
             val group = ArrayList<LLine>()
+            val rMain = Builder()
+            val rBgs = ArrayList<Builder>()
+            romans[p.getAttribute("itunes:key")]?.let { collect(it, rMain, rBgs) }
             if (mw.isNotEmpty()) {
                 val l = LLine(mw[0].s, mw.maxOf { it.e }, lineLevel, false, mw)
                 l.side = side
+                l.roman = toLine(rMain)
                 group.add(l)
             }
-            for (b in bgs) {
+            for ((bi, b) in bgs.withIndex()) {
                 val bw = toWords(b)
                 if (bw.isEmpty()) continue
                 // backvokal tanpa baris induk diperlakukan sebagai baris biasa
                 val l = LLine(bw[0].s, bw.maxOf { it.e }, false, mw.isNotEmpty(), bw)
                 l.side = side
+                l.roman = rBgs.getOrNull(bi)?.let { toLine(it) }
                 group.add(l)
             }
             if (group.isNotEmpty()) groups.add(group)

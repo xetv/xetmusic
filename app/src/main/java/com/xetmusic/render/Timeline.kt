@@ -154,7 +154,7 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                     s.a = T0; s.b = b0; s.s0 = s0; s.sl = sl; s.v0 = v0; s.vo = vo; s.v1 = v0 + vo; s.sr = SR * k
                     tl.segs.add(s)
                     fiv = fi
-                    if (b0 - v0 >= 1.2) tl.dots.add(Dot(v0, b0, 0, vo))
+                    if (P.dots && b0 - v0 >= 1.2) tl.dots.add(Dot(v0, b0, 0, vo))
                 }
                 var me = L[0].e
                 for (i in 1..n) {
@@ -175,7 +175,7 @@ class Timeline(val t0: Double, val t1: Double, val n: Int) {
                                 tl.resets.add(s.t3)
                                 tl.resets.add(s.t6)
                                 tl.sw[i] = Sw(me + fo + 0.05, 0.01)
-                            } else if (ns - me >= 3) {
+                            } else if (P.dots && ns - me >= 3) {
                                 tl.dots.add(Dot(me + 0.3, ns, i, 1.0))
                             }
                         } else if (T1 - me >= 3.5) {

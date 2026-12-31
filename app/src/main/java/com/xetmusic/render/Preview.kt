@@ -84,7 +84,7 @@ private class PreviewRenderer : GLSurfaceView.Renderer {
                     d.lines, d.t0, d.t1, c.gap, c.title, c.artist, c.flatLines,
                     c.vrpm / 60.0, c.vout, c.fin, c.hold, c.tsz, c.lsz, c.glow, c.hs,
                     c.ending, c.left, c.fx, d.lyric, d.title, d.artist, c.vinylScale,
-                    c.marquee, c.mqSpeed, c.mqPause, c.bgAlways
+                    c.marquee, c.mqSpeed, c.mqPause, c.bgAlways, c.dots
                 )
                 scene = Scene(d.pw, d.ph, d.cover, d.vinyl, sp)
             }
@@ -369,7 +369,7 @@ class PreviewController(
             vinylBmp = try { decodeBmp(act, vu, 600) } catch (ex: Exception) { null }
             vinylKey = vu
         }
-        val lines = if (cfg.full) Lrc.shift(Lrc.parse(cfg.lrc), cfg.off, cfg.bgv) else emptyList()
+        val lines = if (cfg.full) Lrc.shift(Lrc.parse(cfg.lrc), cfg.off, cfg.bgv, cfg.roman) else emptyList()
 
         val au = cfg.audio
         var f: FloatArray? = null

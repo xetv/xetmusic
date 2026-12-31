@@ -71,6 +71,8 @@ class MainActivity : Activity() {
     private lateinit var cFps: Spinner
     private lateinit var cPl: Spinner
     private lateinit var cBgv: Spinner
+    private lateinit var cRoman: Spinner
+    private lateinit var cDots: Spinner
     private lateinit var cEn: Spinner
     private lateinit var cHs: Spinner
     private lateinit var cAl: Spinner
@@ -320,6 +322,8 @@ class MainActivity : Activity() {
         etGap = edit("6", "6", true)
         cPl = choice("Highlight LRC biasa", listOf("Per baris", "Per kata (perkiraan)"))
         cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil, muncul saat dinyanyikan)", "Baris biasa", "Terpisah (kecil, selalu tampil)"))
+        cRoman = choice("Transliterasi (TTML yang menyediakannya)", listOf("Tidak dipakai (aksara asli)", "Latin saja (ganti aksara asli)", "Aksara asli + latin kecil di bawahnya", "Latin + aksara asli kecil di bawahnya"))
+        cDots = choice("Titik tiga saat jeda", listOf("Tampil", "Sembunyi"))
         cEn = choice("Ending video", listOf("Bersamaan", "Berurutan (kebalikan intro)"))
         sTail = Slider("Ekor tambahan (Ending berurutan, sampai akhir lagu)", 0.0, 15.0, 1.0, 5.0, "%.0f s")
         cHs = choice("Gaya highlight lirik", listOf("Sapuan kata", "Fokus atas", "Baris tengah", "Tengah + sapuan kata"))
@@ -454,7 +458,10 @@ class MainActivity : Activity() {
             3 -> {
                 try {
                     lrcText = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-                    lrcInfo.text = "Lirik: $name (" + Lrc.parse(lrcText).size + " baris)"
+                    val parsed = Lrc.parse(lrcText)
+                    val nRoman = parsed.count { it.roman != null }
+                    lrcInfo.text = "Lirik: $name (" + parsed.size + " baris" +
+                        (if (nRoman > 0) ", $nRoman punya transliterasi" else ", tanpa transliterasi") + ")"
                 } catch (e: Exception) {
                     lrcInfo.text = "Lirik gagal dibaca"
                 }
@@ -517,6 +524,8 @@ class MainActivity : Activity() {
         c.bgv = cBgv.selectedItemPosition != 1
         c.bgAlways = cBgv.selectedItemPosition == 2
         c.hs = cHs.selectedItemPosition
+        c.roman = cRoman.selectedItemPosition
+        c.dots = cDots.selectedItemPosition == 0
         c.left = cAl.selectedItemPosition == 1
         c.glow = cGl.selectedItemPosition == 1
         c.fx = cFx.selectedItemPosition
