@@ -83,6 +83,7 @@ class RenderConfig {
     var fontLyric: Uri? = null
     var fontTitle: Uri? = null
     var fontArtist: Uri? = null
+    var fontAlt: Uri? = null   // font aksara non-Latin (Jepang/Tionghoa/Korea, dll.)
     var encoderPref = 0   // 0 otomatis (hardware lalu x264), 1 hardware saja, 2 x264 (CPU) saja
     var swPreset = 2      // 0 ultrafast .. 5 medium
     var crf = 16
@@ -825,7 +826,8 @@ class RenderEngine(private val ctx: Context, private val cfg: RenderConfig) {
                     cfg.vrpm / 60.0, cfg.vout, cfg.fin, cfg.hold, cfg.tsz, cfg.lsz, cfg.glow, cfg.hs,
                     cfg.ending, cfg.left, cfg.fx,
                     loadFont(cfg.fontLyric, "l"), loadFont(cfg.fontTitle, "t"), loadFont(cfg.fontArtist, "a"),
-                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause, cfg.bgAlways, cfg.dots
+                    cfg.vinylScale, cfg.marquee, cfg.mqSpeed, cfg.mqPause, cfg.bgAlways, cfg.dots,
+                    loadFont(cfg.fontAlt, "x")
                 )
                 scene = Scene(W, H, cover, vinyl, sp)
             }

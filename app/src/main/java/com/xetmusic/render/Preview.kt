@@ -39,7 +39,7 @@ class PreviewData(
     val cfg: RenderConfig, val cover: Bitmap, val vinyl: Bitmap?, val colors: Array<FloatArray>,
     val lines: List<LLine>, val feats: FloatArray?, val phTable: DoubleArray,
     val t0: Double, val t1: Double, val pw: Int, val ph: Int,
-    val lyric: Typeface?, val title: Typeface?, val artist: Typeface?
+    val lyric: Typeface?, val title: Typeface?, val artist: Typeface?, val alt: Typeface? = null
 )
 
 private class PreviewRenderer : GLSurfaceView.Renderer {
@@ -84,7 +84,7 @@ private class PreviewRenderer : GLSurfaceView.Renderer {
                     d.lines, d.t0, d.t1, c.gap, c.title, c.artist, c.flatLines,
                     c.vrpm / 60.0, c.vout, c.fin, c.hold, c.tsz, c.lsz, c.glow, c.hs,
                     c.ending, c.left, c.fx, d.lyric, d.title, d.artist, c.vinylScale,
-                    c.marquee, c.mqSpeed, c.mqPause, c.bgAlways, c.dots
+                    c.marquee, c.mqSpeed, c.mqPause, c.bgAlways, c.dots, d.alt
                 )
                 scene = Scene(d.pw, d.ph, d.cover, d.vinyl, sp)
             }
@@ -405,7 +405,8 @@ class PreviewController(
         if (cfg.ratio == 1) { pw = q; ph2 = longSide } else if (cfg.ratio == 2) { pw = q; ph2 = q }
         return PreviewData(
             cfg, cover, vinylBmp, colors, lines, f, tab, t0, t1, pw, ph2,
-            loadFontFile(act, cfg.fontLyric, "l"), loadFontFile(act, cfg.fontTitle, "t"), loadFontFile(act, cfg.fontArtist, "a")
+            loadFontFile(act, cfg.fontLyric, "l"), loadFontFile(act, cfg.fontTitle, "t"), loadFontFile(act, cfg.fontArtist, "a"),
+            loadFontFile(act, cfg.fontAlt, "x")
         )
     }
 

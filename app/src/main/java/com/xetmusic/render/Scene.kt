@@ -6,6 +6,7 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.MaskFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -34,8 +35,79 @@ class SceneParams(
     val marquee: Boolean = true, val marqueeSpeed: Double = 1.5, val marqueePause: Double = 2.0,
     val bgAlways: Boolean = false,
     /** Titik tiga penanda jeda instrumen. */
-    val dots: Boolean = true
+    val dots: Boolean = true,
+    /** Font untuk aksara non-Latin (CJK, Hangul, dll.); null = font sistem. */
+    val altFace: Typeface? = null
 )
+
+/**
+ * Teks campuran: huruf Latin dan tanda baca umum memakai font utama; aksara lain (Kanji/Hanzi, Kana, Hangul,
+ * Cyrillic, Arab, dll.) memakai font aksara kustom bila ada. Tanpa font aksara kustom, perilakunya sama seperti biasa.
+ */
+private class FontMix(base: Typeface, alt: Typeface?) {
+    private val pBase = Paint(Paint.ANTI_ALIAS_FLAG).also { it.typeface = base }
+    private val pAlt: Paint? = if (alt != null) Paint(Paint.ANTI_ALIAS_FLAG).also { it.typeface = alt } else null
+
+    private fun isAlt(cp: Int): Boolean = when {
+        cp < 0x250 -> false               // Basic Latin, Latin-1, Latin Extended-A/B
+        cp in 0x250..0x2FF -> false       // IPA dan huruf pengubah
+        cp in 0x1E00..0x1EFF -> false     // Latin Extended Additional (mis. Vietnam)
+        cp in 0x2000..0x20CF -> false     // tanda baca umum, superskrip, mata uang
+        else -> true
+    }
+
+    private fun runs(text: String): List<Pair<String, Boolean>> {
+        if (pAlt == null) return listOf(Pair(text, false))
+        val out = ArrayList<Pair<String, Boolean>>()
+        val sb = StringBuilder()
+        var cur = false
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val n = Character.charCount(cp)
+            // tanda diakritik, variation selector, ZWJ/ZWNJ mengikuti huruf sebelumnya
+            val follow = cp in 0x300..0x36F || cp in 0xFE00..0xFE0F || cp == 0x200D || cp == 0x200C
+            val useAlt = if (follow && sb.isNotEmpty()) cur else isAlt(cp)
+            if (sb.isNotEmpty() && useAlt != cur) {
+                out.add(Pair(sb.toString(), cur))
+                sb.setLength(0)
+            }
+            cur = useAlt
+            sb.append(text, i, i + n)
+            i += n
+        }
+        if (sb.isNotEmpty()) out.add(Pair(sb.toString(), cur))
+        return out
+    }
+
+    fun measure(text: String, size: Float): Float {
+        if (pAlt == null) {
+            pBase.textSize = size
+            return pBase.measureText(text)
+        }
+        var w = 0f
+        for (r in runs(text)) {
+            val p = if (r.second) pAlt else pBase
+            p.textSize = size
+            w += p.measureText(r.first)
+        }
+        return w
+    }
+
+    fun draw(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int, mask: MaskFilter?) {
+        var cx = x
+        for (r in runs(text)) {
+            val p = if (r.second && pAlt != null) pAlt else pBase
+            p.textSize = size
+            p.color = color
+            p.maskFilter = mask
+            c.drawText(r.first, cx, y, p)
+            cx += p.measureText(r.first)
+        }
+        pBase.maskFilter = null
+        pAlt?.maskFilter = null
+    }
+}
 
 private class WPos(val i: Int, val x: Double, val w: Double)
 private class WRow(val ws: ArrayList<WPos>, var w: Double)
@@ -76,6 +148,9 @@ class Scene(
     private val lyricFace: Typeface = P.lyricFace ?: Typeface.create(Typeface.DEFAULT, 700, false)
     private val titleFace: Typeface = P.titleFace ?: Typeface.create(Typeface.DEFAULT, 700, false)
     private val artistFace: Typeface = P.artistFace ?: Typeface.create(Typeface.DEFAULT, 500, false)
+    private val lyricMix = FontMix(lyricFace, P.altFace)
+    private val titleMix = FontMix(titleFace, P.altFace)
+    private val artistMix = FontMix(artistFace, P.altFace)
 
     // sprite GL
     private val prog = Gl.program(Shaders.SPRITE_VS, Shaders.SPRITE_FS)
@@ -264,19 +339,15 @@ class Scene(
         bmp.recycle()
     }
 
-    private fun makeText(text: String, face: Typeface, size: Double): TextTex? {
+    private fun makeText(text: String, mix: FontMix, size: Double): TextTex? {
         if (text.isEmpty()) return null
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.typeface = face
-        p.textSize = size.toFloat()
-        p.color = Color.WHITE
-        val tw = p.measureText(text).toDouble()
+        val tw = mix.measure(text, size.toFloat()).toDouble()
         val pad = ceil(size * 0.2).toInt() + 2
         val bw = ceil(tw).toInt() + 2 * pad
         val bh = ceil(size * 1.6).toInt()
         val bmp = Bitmap.createBitmap(max(2, bw), max(2, bh), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawText(text, pad.toFloat(), (bh / 2.0 + 0.35 * size).toFloat(), p)
+        mix.draw(c, text, pad.toFloat(), (bh / 2.0 + 0.35 * size).toFloat(), size.toFloat(), Color.WHITE, null)
         val t = Gl.texture(bmp, true)
         bmp.recycle()
         return TextTex(t, bw, bh, pad, tw)
@@ -284,15 +355,15 @@ class Scene(
 
     private fun buildTitle() {
         val zz = if (P.tsz > 0) P.tsz else 0.72
-        titleTex = makeText(P.title, titleFace, 0.1 * Sm * zz)
-        artistTex = makeText(P.artist, artistFace, 0.075 * Sm * zz)
+        titleTex = makeText(P.title, titleMix, 0.1 * Sm * zz)
+        artistTex = makeText(P.artist, artistMix, 0.075 * Sm * zz)
     }
 
-    private fun wrap(words: List<LWord>, paint: Paint, space: Double): List<WRow> {
+    private fun wrap(words: List<LWord>, size: Float, space: Double): List<WRow> {
         val out = ArrayList<WRow>()
         var cur = WRow(ArrayList(), 0.0)
         for (wi in words.indices) {
-            val ww = paint.measureText(words[wi].w).toDouble()
+            val ww = lyricMix.measure(words[wi].w, size).toDouble()
             if (cur.ws.isNotEmpty() && cur.w + space + ww > lyMaxW) {
                 out.add(cur)
                 cur = WRow(ArrayList(), 0.0)
@@ -308,26 +379,20 @@ class Scene(
     private fun buildLayout() {
         val F = lyFont
         val bF = F * 0.62
-        val lp = Paint(Paint.ANTI_ALIAS_FLAG)
-        lp.typeface = lyricFace
-        lp.textSize = F.toFloat()
-        val sp = lp.measureText(" ").toDouble()
-        lp.textSize = bF.toFloat()
-        val bsp = lp.measureText(" ").toDouble()
+        val sp = lyricMix.measure(" ", F.toFloat()).toDouble()
+        val bsp = lyricMix.measure(" ", bF.toFloat()).toDouble()
         lh = F * 1.26; gp = F * 0.7; bgF = bF; bgLh = bF * 1.26; bgGap = F * 0.16; romGap = F * 0.06
         for (ln0 in P.lines) {
-            lp.textSize = F.toFloat()
-            val r = wrap(ln0.words, lp, sp)
+            val r = wrap(ln0.words, F.toFloat(), sp)
             rows.add(r)
-            lp.textSize = bF.toFloat()
             // baris kecil (latin atau aksara asli) di bawah baris utama, tingginya ikut dihitung dalam blok baris utama
-            val rom = ln0.roman?.let { val rr = wrap(it.words, lp, bsp); BgLay(rr, rr.size * bgLh) }
+            val rom = ln0.roman?.let { val rr = wrap(it.words, bF.toFloat(), bsp); BgLay(rr, rr.size * bgLh) }
             romL.add(rom)
             mh.add(r.size * lh + if (rom != null) romGap + rom.bh else 0.0)
             val bl = ArrayList<BgLay>()
             val bs = ln0.bgs
             if (bs != null) for (b in bs) {
-                val rr = wrap(b.words, lp, bsp)
+                val rr = wrap(b.words, bF.toFloat(), bsp)
                 bl.add(BgLay(rr, rr.size * bgLh))
             }
             bgL.add(bl)
@@ -343,16 +408,12 @@ class Scene(
     private fun wordTex(key: Long, text: String, fontPx: Double): WordTex {
         val ex = wordCache[key]
         if (ex != null) { ex.last = frameNo; return ex }
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.typeface = lyricFace
-        p.textSize = fontPx.toFloat()
-        p.color = Color.WHITE
-        val tw = p.measureText(text).toDouble()
+        val tw = lyricMix.measure(text, fontPx.toFloat()).toDouble()
         val pad = ceil(fontPx * 0.5).toInt()
         val bw = max(2, ceil(tw).toInt() + 2 * pad)
         val bh = max(2, ceil(fontPx * 1.9).toInt())
         val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        Canvas(bmp).drawText(text, pad.toFloat(), (bh / 2.0 + 0.35 * fontPx).toFloat(), p)
+        lyricMix.draw(Canvas(bmp), text, pad.toFloat(), (bh / 2.0 + 0.35 * fontPx).toFloat(), fontPx.toFloat(), Color.WHITE, null)
         val w = WordTex(Gl.texture(bmp, true), bw, bh, pad, tw)
         bmp.recycle()
         w.last = frameNo
@@ -362,13 +423,9 @@ class Scene(
 
     private fun glowTex(wt: WordTex, text: String, fontPx: Double): Int {
         if (wt.glow != 0) return wt.glow
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.typeface = lyricFace
-        p.textSize = fontPx.toFloat()
-        p.color = Color.WHITE
-        p.maskFilter = BlurMaskFilter(max(1f, (fontPx * 0.28 * 0.55).toFloat()), BlurMaskFilter.Blur.NORMAL)
+        val mask = BlurMaskFilter(max(1f, (fontPx * 0.28 * 0.55).toFloat()), BlurMaskFilter.Blur.NORMAL)
         val bmp = Bitmap.createBitmap(wt.bw, wt.bh, Bitmap.Config.ARGB_8888)
-        Canvas(bmp).drawText(text, wt.padX.toFloat(), (wt.bh / 2.0 + 0.35 * fontPx).toFloat(), p)
+        lyricMix.draw(Canvas(bmp), text, wt.padX.toFloat(), (wt.bh / 2.0 + 0.35 * fontPx).toFloat(), fontPx.toFloat(), Color.WHITE, mask)
         wt.glow = Gl.texture(bmp, true)
         bmp.recycle()
         return wt.glow
@@ -529,7 +586,7 @@ class Scene(
         dimA: Double, sungA: Double, pp: Double, fall: Double,
         tx: Double, ty: Double, sc: Double, alphaG: Double, lod: Float
     ) {
-        val mp = mPaint(fpx)
+        val fs = fpx.toFloat()
         val t = w.w
         val L = fpx * 0.07
         val f = 0.4
@@ -538,8 +595,8 @@ class Scene(
         while (idx < t.length) {
             val end = idx + Character.charCount(t.codePointAt(idx))
             val ch = t.substring(idx, end)
-            val wk = mp.measureText(ch).toDouble()
-            val xk = mp.measureText(t, 0, end).toDouble() - wk
+            val wk = lyricMix.measure(ch, fs).toDouble()
+            val xk = lyricMix.measure(t.substring(0, end), fs).toDouble() - wk
             val b = clamp01((pp * (1 + f) - (xk + wk / 2) / max(1.0, wdW)) / f)
             val e = sm(b) * fall
             val a = lerp(dimA, sungA, b).toFloat()

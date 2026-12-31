@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private var fontLyric: Uri? = null
     private var fontTitle: Uri? = null
     private var fontArtist: Uri? = null
+    private var fontAlt: Uri? = null
     private lateinit var lockSwitch: Switch
     private lateinit var cPvQ: Spinner
     private lateinit var preview: PreviewController
@@ -275,8 +276,9 @@ class MainActivity : Activity() {
         button("Font lirik") { pick("*/*", 5) }
         button("Font judul") { pick("*/*", 6) }
         button("Font artis") { pick("*/*", 7) }
+        button("Font aksara non-Latin (Jepang, Tionghoa, Korea, dll.)") { pick("*/*", 8) }
         button("Reset semua font ke bawaan") {
-            fontLyric = null; fontTitle = null; fontArtist = null
+            fontLyric = null; fontTitle = null; fontArtist = null; fontAlt = null
             updateFontInfo()
         }
         fontInfo = label("Semua font: bawaan sistem")
@@ -368,7 +370,7 @@ class MainActivity : Activity() {
 
     private fun updateFontInfo() {
         fun n(u: Uri?) = u?.lastPathSegment ?: "bawaan"
-        fontInfo.text = "Lirik: ${n(fontLyric)}\nJudul: ${n(fontTitle)}\nArtis: ${n(fontArtist)}"
+        fontInfo.text = "Lirik: ${n(fontLyric)}\nJudul: ${n(fontTitle)}\nArtis: ${n(fontArtist)}\nAksara non-Latin: ${n(fontAlt)}"
     }
 
     /** Saat terkunci semua kontrol input mati, jadi jari yang menggeser layar tidak bisa mengubah apa pun. */
@@ -470,6 +472,7 @@ class MainActivity : Activity() {
             5 -> { fontLyric = uri; updateFontInfo() }
             6 -> { fontTitle = uri; updateFontInfo() }
             7 -> { fontArtist = uri; updateFontInfo() }
+            8 -> { fontAlt = uri; updateFontInfo() }
         }
         settingChanged()
     }
@@ -542,6 +545,7 @@ class MainActivity : Activity() {
         c.fontLyric = fontLyric
         c.fontTitle = fontTitle
         c.fontArtist = fontArtist
+        c.fontAlt = fontAlt
         return c
     }
 
