@@ -22,6 +22,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import org.json.JSONObject
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -37,6 +38,18 @@ import kotlin.math.roundToInt
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
+
+    // registri kontrol untuk simpan/pulihkan proyek
+    private val uiSpinners = LinkedHashMap<String, Spinner>()
+    private val uiSliders = LinkedHashMap<String, Slider>()
+    private val uiEdits = LinkedHashMap<String, EditText>()
+    private var restoring = true
+    private var projId = ""
+    private var projName = "Proyek 1"
+    private var lrcName = ""
+    private lateinit var defaultUi: JSONObject
+    private lateinit var btnProject: Button
+    private val saveRun = Runnable { saveNow() }
 
     private var coverUri: Uri? = null
     private var audioUri: Uri? = null
@@ -125,6 +138,10 @@ class MainActivity : Activity() {
         val title = label
         val value: Double get() = min + sb.progress * step
 
+        fun setValue(v: Double) {
+            sb.progress = ((v - min) / step).roundToInt().coerceIn(0, sb.max)
+        }
+
         init {
             sb.max = ((max - min) / step).roundToInt()
             sb.progress = ((init - min) / step).roundToInt()
@@ -136,6 +153,7 @@ class MainActivity : Activity() {
             upd()
             root.addView(tv)
             root.addView(sb)
+            uiSliders[uniq(label, uiSliders.keys)] = this
         }
 
         private fun upd() {
@@ -151,6 +169,10 @@ class MainActivity : Activity() {
 
     private fun settingChanged() {
         if (::preview.isInitialized) preview.scheduleRefresh()
+        if (!restoring) {
+            handler.removeCallbacks(saveRun)
+            handler.postDelayed(saveRun, 1000)
+        }
     }
 
     private fun label(t: String, bold: Boolean = false): TextView {
@@ -181,10 +203,11 @@ class MainActivity : Activity() {
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         root.addView(s)
+        uiSpinners[uniq(title, uiSpinners.keys)] = s
         return s
     }
 
-    private fun edit(hint: String, text: String = "", number: Boolean = false): EditText {
+    private fun edit(hint: String, text: String = "", number: Boolean = false, key: String = hint): EditText {
         val e = EditText(this)
         e.hint = hint
         e.setText(text)
@@ -196,6 +219,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) = settingChanged()
         })
         root.addView(e)
+        uiEdits[uniq(key, uiEdits.keys)] = e
         return e
     }
 
@@ -230,6 +254,10 @@ class MainActivity : Activity() {
         btnPreview.setOnClickListener { preview.toggle() }
         bar.addView(btnPreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         outer.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        btnProject = Button(this)
+        btnProject.isAllCaps = false
+        btnProject.setOnClickListener { showProjectMenu() }
+        outer.addView(btnProject, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         outer.addView(preview.panel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         outer.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(outer)
@@ -280,6 +308,7 @@ class MainActivity : Activity() {
         button("Reset semua font ke bawaan") {
             fontLyric = null; fontTitle = null; fontArtist = null; fontAlt = null
             updateFontInfo()
+            settingChanged()
         }
         fontInfo = label("Semua font: bawaan sistem")
         etTitle = edit("Judul lagu")
@@ -301,9 +330,9 @@ class MainActivity : Activity() {
         sBitrate = Slider("Bitrate maksimum", 10.0, 100.0, 5.0, 100.0, "%.0f Mbps")
         cInc = choice("Audio", listOf("Sertakan audio di video", "Tanpa audio"))
         label("Mulai dari detik")
-        etStart = edit("0", "0", true)
+        etStart = edit("0", "0", true, "mulai")
         label("Durasi detik (kosong = sesuai lagu)")
-        etDur = edit("otomatis", "", true)
+        etDur = edit("otomatis", "", true, "durasi")
 
         label("Latar", true)
         cMode = choice("Animasi", listOf("Default", "Ikuti musik"), 1)
@@ -319,9 +348,9 @@ class MainActivity : Activity() {
 
         label("Lirik & adegan (Video lengkap)", true)
         label("Geser lirik detik (minus = lebih awal)")
-        etOff = edit("0", "0", true)
+        etOff = edit("0", "0", true, "offset lirik")
         label("Jeda minimal untuk animasi ke tengah (detik)")
-        etGap = edit("6", "6", true)
+        etGap = edit("6", "6", true, "jeda minimal")
         cPl = choice("Highlight LRC biasa", listOf("Per baris", "Per kata (perkiraan)"))
         cBgv = choice("Backvokal ( )", listOf("Terpisah (kecil, muncul saat dinyanyikan)", "Baris biasa", "Terpisah (kecil, selalu tampil)"))
         cRoman = choice("Transliterasi (TTML yang menyediakannya)", listOf("Tidak dipakai (aksara asli)", "Latin saja (ganti aksara asli)", "Aksara asli + latin kecil di bawahnya", "Latin + aksara asli kecil di bawahnya"))
@@ -365,7 +394,254 @@ class MainActivity : Activity() {
         btnCancel.visibility = View.GONE
         lockSwitch.setOnCheckedChangeListener { _, checked -> applyLock(checked) }
         applyLock(true)
+
+        // pulihkan proyek terakhir (atau buat proyek pertama)
+        defaultUi = captureUi()
+        val cur = Projects.currentId(this)
+        val loaded = if (cur != null) Projects.load(this, cur) else null
+        if (loaded != null) {
+            projId = cur!!
+            projName = loaded.optString("name", "Proyek 1")
+            applyProject(loaded)
+        } else {
+            projId = Projects.newId()
+            projName = "Proyek 1"
+            Projects.setCurrent(this, projId)
+        }
+        restoring = false
+        saveNow()
+        updateProjectButton()
         poll.run()
+    }
+
+    // ---------- proyek tersimpan ----------
+
+    private fun uniq(base: String, taken: Set<String>): String {
+        var k = base
+        var i = 2
+        while (k in taken) {
+            k = "$base#$i"
+            i++
+        }
+        return k
+    }
+
+    private fun captureUi(): JSONObject {
+        val ui = JSONObject()
+        for ((k, s) in uiSpinners) ui.put(k, s.selectedItemPosition)
+        for ((k, sl) in uiSliders) ui.put(k, sl.value)
+        for ((k, e) in uiEdits) ui.put(k, e.text.toString())
+        return ui
+    }
+
+    private fun applyUi(ui: JSONObject) {
+        for ((k, s) in uiSpinners) {
+            if (ui.has(k)) s.setSelection(ui.optInt(k, 0).coerceIn(0, max(0, s.adapter.count - 1)))
+        }
+        for ((k, sl) in uiSliders) {
+            if (ui.has(k)) sl.setValue(ui.optDouble(k, sl.value))
+        }
+        for ((k, e) in uiEdits) {
+            if (ui.has(k)) e.setText(ui.optString(k, ""))
+        }
+    }
+
+    private fun captureProject(): JSONObject {
+        val o = JSONObject()
+        o.put("name", projName)
+        o.put("updated", System.currentTimeMillis())
+        o.put("ui", captureUi())
+        val u = JSONObject()
+        fun put(k: String, v: Uri?) {
+            if (v != null) u.put(k, v.toString())
+        }
+        put("cover", coverUri)
+        put("audio", audioUri)
+        put("vinyl", vinylUri)
+        put("fontLyric", fontLyric)
+        put("fontTitle", fontTitle)
+        put("fontArtist", fontArtist)
+        put("fontAlt", fontAlt)
+        o.put("uris", u)
+        o.put("lrc", lrcText)
+        o.put("lrcName", lrcName)
+        return o
+    }
+
+    private fun saveNow() {
+        if (restoring || projId.isEmpty()) return
+        try {
+            Projects.save(this, projId, captureProject())
+        } catch (ex: Exception) {
+            // gagal menyimpan tidak boleh mengganggu pemakaian
+        }
+    }
+
+    private fun accessible(u: Uri): Boolean = try {
+        contentResolver.openInputStream(u)?.close()
+        true
+    } catch (ex: Exception) {
+        false
+    }
+
+    private fun applyProject(o: JSONObject) {
+        restoring = true
+        try {
+            applyUi(defaultUi)
+            val ui = o.optJSONObject("ui")
+            if (ui != null) applyUi(ui)
+            val u = o.optJSONObject("uris")
+            val missing = ArrayList<String>()
+            fun uri(key: String, label: String): Uri? {
+                val s = u?.optString(key, "") ?: ""
+                if (s.isEmpty()) return null
+                val x = Uri.parse(s)
+                if (accessible(x)) return x
+                missing.add(label)
+                return null
+            }
+            coverUri = uri("cover", "cover")
+            audioUri = uri("audio", "lagu")
+            vinylUri = uri("vinyl", "vinyl")
+            fontLyric = uri("fontLyric", "font lirik")
+            fontTitle = uri("fontTitle", "font judul")
+            fontArtist = uri("fontArtist", "font artis")
+            fontAlt = uri("fontAlt", "font aksara")
+            lrcText = o.optString("lrc", "")
+            lrcName = o.optString("lrcName", "")
+            val au = audioUri
+            audioDur = if (au != null) AudioPipeline.durationSec(this, au) else 0.0
+            refreshInfoLabels()
+            if (missing.isNotEmpty()) {
+                Toast.makeText(this, "Berkas tidak ditemukan, pilih ulang: " + missing.joinToString(", "), Toast.LENGTH_LONG).show()
+            }
+        } finally {
+            restoring = false
+        }
+    }
+
+    private fun updateLrcInfo() {
+        if (lrcText.isEmpty()) {
+            lrcInfo.text = "Belum ada lirik. Mendukung LRC (biasa/per kata) dan TTML (kata, penyanyi, backvokal)."
+            return
+        }
+        val parsed = Lrc.parse(lrcText)
+        val nRoman = parsed.count { it.roman != null }
+        lrcInfo.text = "Lirik: " + (if (lrcName.isEmpty()) "tersimpan" else lrcName) + " (" + parsed.size + " baris" +
+            (if (nRoman > 0) ", $nRoman punya transliterasi" else ", tanpa transliterasi") + ")"
+    }
+
+    private fun refreshInfoLabels() {
+        fun n(x: Uri?) = x?.lastPathSegment ?: "dipilih"
+        coverInfo.text = if (coverUri != null) "Cover: " + n(coverUri) else "Belum dipilih"
+        audioInfo.text = if (audioUri != null) "Lagu: " + n(audioUri) + " (" + String.format("%.1f", audioDur) + " dtk)" else "Belum ada lagu"
+        vinylInfo.text = if (vinylUri != null) "Vinyl: " + n(vinylUri) else "Bawaan"
+        updateLrcInfo()
+        updateFontInfo()
+    }
+
+    private fun updateProjectButton() {
+        btnProject.text = "Proyek: $projName  ▾"
+    }
+
+    private fun defaultProject(name: String): JSONObject {
+        val o = JSONObject()
+        o.put("name", name)
+        o.put("ui", defaultUi)
+        return o
+    }
+
+    private fun openProject(id: String) {
+        val o = Projects.load(this, id) ?: return
+        saveNow()
+        projId = id
+        projName = o.optString("name", "Proyek")
+        Projects.setCurrent(this, id)
+        applyProject(o)
+        updateProjectButton()
+        if (preview.active) preview.refreshNow()
+    }
+
+    private fun newProject(name: String) {
+        saveNow()
+        projId = Projects.newId()
+        projName = name
+        Projects.setCurrent(this, projId)
+        applyProject(defaultProject(name))
+        saveNow()
+        updateProjectButton()
+        if (preview.active) preview.refreshNow()
+    }
+
+    private fun duplicateProject() {
+        saveNow()
+        val o = captureProject()
+        projId = Projects.newId()
+        projName = "$projName (salinan)"
+        o.put("name", projName)
+        Projects.save(this, projId, o)
+        Projects.setCurrent(this, projId)
+        updateProjectButton()
+    }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus proyek?")
+            .setMessage("Proyek \"$projName\" akan dihapus. File lagu, cover, dan lirik aslinya tidak ikut terhapus.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus") { _, _ ->
+                Projects.delete(this, projId)
+                projId = ""
+                val rest = Projects.list(this)
+                if (rest.isNotEmpty()) openProject(rest[0].id) else newProject("Proyek 1")
+            }
+            .show()
+    }
+
+    private fun promptText(title: String, initial: String, onOk: (String) -> Unit) {
+        val et = EditText(this)
+        et.setText(initial)
+        et.setSingleLine(true)
+        et.setSelectAllOnFocus(true)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(et)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("OK") { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) onOk(t)
+            }
+            .show()
+    }
+
+    private fun showProjectMenu() {
+        val list = Projects.list(this)
+        val items = ArrayList<String>()
+        items.add("+ Proyek baru")
+        items.add("Duplikat proyek ini")
+        items.add("Ganti nama proyek")
+        items.add("Hapus proyek ini")
+        for (p in list) items.add((if (p.id == projId) "[aktif] " else "") + p.name)
+        AlertDialog.Builder(this)
+            .setTitle("Proyek")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> promptText("Nama proyek baru", "Proyek " + (list.size + 1)) { newProject(it) }
+                    1 -> duplicateProject()
+                    2 -> promptText("Ganti nama proyek", projName) {
+                        projName = it
+                        saveNow()
+                        updateProjectButton()
+                    }
+                    3 -> confirmDelete()
+                    else -> {
+                        val p = list[which - 4]
+                        if (p.id != projId) openProject(p.id)
+                    }
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
     }
 
     private fun updateFontInfo() {
@@ -424,6 +700,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        saveNow()
         preview.onPause()
         super.onPause()
     }
@@ -460,6 +737,7 @@ class MainActivity : Activity() {
             3 -> {
                 try {
                     lrcText = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                    lrcName = name
                     val parsed = Lrc.parse(lrcText)
                     val nRoman = parsed.count { it.roman != null }
                     lrcInfo.text = "Lirik: $name (" + parsed.size + " baris" +
